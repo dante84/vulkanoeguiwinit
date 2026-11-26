@@ -1,3 +1,4 @@
+use egui_winit_vulkano::egui::RichText;
 use egui_winit_vulkano::{Gui, GuiConfig, egui};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -270,7 +271,9 @@ impl TriangleRenderer {
         };
 
         let mut modelo =
-            Mat4::from_translation(Vec3::new(0.0, 0.0, 0.5)) * Mat4::from_rotation_y(angle);
+            Mat4::from_translation(Vec3::new(0.0, 0.0, 0.5)) 
+        //* Mat4::from_rotation_y(angle)
+        ;
 
         if self.mover_izquierda {
             modelo.x_axis += 0.25;
@@ -436,7 +439,8 @@ impl ApplicationHandler for App {
                 // Definir interfaz de control
                 gui.immediate_ui(|gui| {
                     let ctx = gui.context();
-                    egui::Window::new("Control de Escena").show(&ctx, |ui| {
+                    
+                    egui::Window::new(RichText::new("Control de Escena").size(12.0)).show(&ctx, |ui| {
                         ui.add(
                             egui::Slider::new(&mut self.rotacion, 0.0..=std::f32::consts::TAU)
                                 .text("Rotación"),
