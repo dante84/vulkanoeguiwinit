@@ -1,0 +1,12 @@
+[package]
+name = "vulkanoeguiwinit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+egui_winit_vulkano = "0.28.0"
+glam = { version = "0.34.3", default-features = false, features = ["std", "bytemuck"] }
+vulkano = "0.35.2"
+vulkano-shaders = "0.35.0"
+vulkano-util = "0.35.0"
+winit = "0.30.13"

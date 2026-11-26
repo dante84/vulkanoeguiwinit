@@ -1,0 +1,488 @@
+use egui_winit_vulkano::{Gui, GuiConfig, egui};
+use std::sync::Arc;
+use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
+use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
+use vulkano::command_buffer::{
+    AutoCommandBufferBuilder, CommandBufferUsage, RenderPassBeginInfo, SubpassBeginInfo,
+    SubpassContents,
+};
+use vulkano::device::{Device, Queue};
+use vulkano::format::Format;
+use vulkano::image::view::ImageView;
+use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
+use vulkano::pipeline::graphics::GraphicsPipelineCreateInfo;
+use vulkano::pipeline::graphics::color_blend::{ColorBlendAttachmentState, ColorBlendState};
+use vulkano::pipeline::graphics::input_assembly::InputAssemblyState;
+use vulkano::pipeline::graphics::multisample::MultisampleState;
+use vulkano::pipeline::graphics::rasterization::RasterizationState;
+use vulkano::pipeline::graphics::vertex_input::{Vertex, VertexDefinition};
+use vulkano::pipeline::graphics::viewport::{Viewport, ViewportState};
+use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
+use vulkano::pipeline::{
+    GraphicsPipeline, Pipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
+};
+use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass, Subpass};
+use vulkano::sync::GpuFuture;
+use vulkano_util::context::{VulkanoConfig, VulkanoContext};
+use vulkano_util::window::{VulkanoWindows, WindowDescriptor};
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::WindowId;
+
+use glam::camera::rh::{proj, view};
+use glam::{Mat4, Vec3};
+
+// 1. Estructura de los vértices del triángulo
+#[derive(BufferContents, Vertex)]
+#[repr(C)]
+struct MyVertex {
+    #[format(R32G32_SFLOAT)]
+    position: [f32; 2],
+    #[format(R32G32B32_SFLOAT)]
+    color: [f32; 3],
+}
+
+// 2. Shaders GLSL compilados automáticamente a SPIR-V
+mod vs {
+    vulkano_shaders::shader! {
+        ty: "vertex",
+        src: r"
+            #version 450
+            layout(location = 0) in vec2 position;
+            layout(location = 1) in vec3 color;
+            layout(location = 0) out vec3 v_color;
+
+            // Recibe el ángulo desde Rust (egui)
+            layout(push_constant) uniform PushConstants {
+                float angle;
+                mat4 mvp;
+            } pc;
+
+            void main() {
+                float s = sin(pc.angle);
+                float c = cos(pc.angle);
+                mat2 rot = mat2(c, -s, s, c);
+                gl_Position = pc.mvp * vec4(rot * position, 0.0, 1.0);
+                v_color = color;
+            }
+        ",
+    }
+}
+
+mod fs {
+    vulkano_shaders::shader! {
+        ty: "fragment",
+        src: r"
+            #version 450
+            layout(location = 0) in vec3 v_color;
+            layout(location = 0) out vec4 f_color;
+
+            void main() {
+                f_color = vec4(v_color, 1.0);
+            }
+        ",
+    }
+}
+
+// 3. Renderizador dedicado para nuestra escena
+struct TriangleRenderer {
+    device: Arc<Device>,
+    queue: Arc<Queue>,
+    command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
+    vertex_buffer: Subbuffer<[MyVertex]>,
+    render_pass: Arc<RenderPass>,
+    pipeline: Arc<GraphicsPipeline>,
+    pub mover_izquierda: bool,
+}
+
+impl TriangleRenderer {
+    fn new(context: &VulkanoContext, format: Format) -> Self {
+        let device = context.device().clone();
+        let queue = context.graphics_queue().clone();
+        let memory_allocator = Arc::new(StandardMemoryAllocator::new_default(device.clone()));
+        let command_buffer_allocator = Arc::new(StandardCommandBufferAllocator::new(
+            device.clone(),
+            Default::default(),
+        ));
+
+        // Vértices de un triángulo RGB
+        let vertices = [
+            MyVertex {
+                position: [-0.5, 0.5],
+                color: [1.0, 0.0, 0.0],
+            },
+            MyVertex {
+                position: [-0.5, -0.5],
+                color: [0.0, 1.0, 0.0],
+            },
+            MyVertex {
+                position: [0.5, 0.5],
+                color: [0.0, 0.0, 1.0],
+            },
+            MyVertex {
+                position: [-0.5, -0.5],
+                color: [0.0, 0.0, 1.0],
+            },
+            MyVertex {
+                position: [0.5, -0.5],
+                color: [0.0, 0.0, 1.0],
+            },
+            MyVertex {
+                position: [0.5, 0.5],
+                color: [0.0, 0.0, 1.0],
+            },
+        ];
+
+        let vertex_buffer = Buffer::from_iter(
+            memory_allocator,
+            BufferCreateInfo {
+                usage: BufferUsage::VERTEX_BUFFER,
+                ..Default::default()
+            },
+            AllocationCreateInfo {
+                memory_type_filter: MemoryTypeFilter::PREFER_DEVICE
+                    | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
+                ..Default::default()
+            },
+            vertices,
+        )
+        .unwrap();
+
+        // RenderPass con LoadOp::Clear para limpiar el fondo antes de dibujar
+        let render_pass = vulkano::single_pass_renderpass!(
+                    device.clone(),
+                    attachments: {
+                        color: {
+                            format: format,
+                            samples: 1,
+                            load_op: Clear,
+                            store_op: Store,
+        initial_layout: vulkano::image::ImageLayout::Undefined,
+                            final_layout: vulkano::image::ImageLayout::ColorAttachmentOptimal,
+                        },
+                    },
+                    pass: {
+                        color: [color],
+                        depth_stencil: {},
+                    },
+                )
+        .unwrap();
+
+        let vs = vs::load(device.clone())
+            .unwrap()
+            .entry_point("main")
+            .unwrap();
+        let fs = fs::load(device.clone())
+            .unwrap()
+            .entry_point("main")
+            .unwrap();
+
+        let vertex_input_state = MyVertex::per_vertex().definition(&vs).unwrap();
+        let stages = [
+            PipelineShaderStageCreateInfo::new(vs),
+            PipelineShaderStageCreateInfo::new(fs),
+        ];
+
+        let layout = PipelineLayout::new(
+            device.clone(),
+            PipelineDescriptorSetLayoutCreateInfo::from_stages(&stages)
+                .into_pipeline_layout_create_info(device.clone())
+                .unwrap(),
+        )
+        .unwrap();
+
+        let subpass = Subpass::from(render_pass.clone(), 0).unwrap();
+
+        let pipeline = GraphicsPipeline::new(
+            device.clone(),
+            None,
+            GraphicsPipelineCreateInfo {
+                stages: stages.into_iter().collect(),
+                vertex_input_state: Some(vertex_input_state),
+                input_assembly_state: Some(InputAssemblyState::default()),
+
+                viewport_state: Some(ViewportState {
+                    viewports: [Viewport::default()].into_iter().collect(),
+                    scissors: [vulkano::pipeline::graphics::viewport::Scissor::default()]
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                }),
+                rasterization_state: Some(RasterizationState::default()),
+                multisample_state: Some(MultisampleState::default()),
+                color_blend_state: Some(ColorBlendState::with_attachment_states(
+                    subpass.num_color_attachments(),
+                    ColorBlendAttachmentState::default(),
+                )),
+                dynamic_state: [
+                    vulkano::pipeline::DynamicState::Viewport,
+                    vulkano::pipeline::DynamicState::Scissor,
+                ]
+                .into_iter()
+                .collect(),
+                subpass: Some(subpass.into()),
+                ..GraphicsPipelineCreateInfo::layout(layout)
+            },
+        )
+        .unwrap();
+
+        Self {
+            device,
+            queue,
+            command_buffer_allocator,
+            vertex_buffer,
+            render_pass,
+            pipeline,
+            mover_izquierda: false,
+        }
+    }
+
+    fn draw(
+        &self,
+        before_future: Box<dyn GpuFuture>,
+        image_view: Arc<ImageView>,
+        clear_color: [f32; 4],
+        angle: f32,
+    ) -> Box<dyn GpuFuture> {
+        let extent = image_view.image().extent();
+        let framebuffer = Framebuffer::new(
+            self.render_pass.clone(),
+            FramebufferCreateInfo {
+                attachments: vec![image_view],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let mut builder = AutoCommandBufferBuilder::primary(
+            self.command_buffer_allocator.clone(),
+            self.queue.queue_family_index(),
+            CommandBufferUsage::OneTimeSubmit,
+        )
+        .unwrap();
+
+        let viewport = Viewport {
+            offset: [0.0, 0.0],
+            extent: [extent[0] as f32, extent[1] as f32],
+            depth_range: 0.0..=1.0,
+        };
+
+        let mut modelo =
+            Mat4::from_translation(Vec3::new(0.0, 0.0, 0.5)) * Mat4::from_rotation_y(angle);
+
+        if self.mover_izquierda {
+            modelo.x_axis += 0.25;
+        }
+
+        let vista = view::look_at_mat4(Vec3::new(0.0, 2.0, 5.0), Vec3::ZERO, Vec3::Y);
+
+        let proyeccion = proj::vulkan::perspective(45.0_f32.to_radians(), 1.0, 0.1, 100.0);
+
+        let mvp = proyeccion * vista * modelo;
+
+        let push_constants = vs::PushConstants {
+            mvp: mvp.to_cols_array_2d().into(),
+            angle: angle.into(),
+        };
+
+        let mut scissor = vulkano::pipeline::graphics::viewport::Scissor::default();
+        scissor.extent = [*extent.first().unwrap(), *extent.get(1).unwrap()];
+
+        builder
+            .begin_render_pass(
+                RenderPassBeginInfo {
+                    clear_values: vec![Some(clear_color.into())],
+                    ..RenderPassBeginInfo::framebuffer(framebuffer)
+                },
+                SubpassBeginInfo {
+                    contents: SubpassContents::Inline,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .set_viewport(0, [viewport].into_iter().collect())
+            .unwrap()
+            .set_scissor(0, [scissor].into_iter().collect())
+            .unwrap()
+            .bind_pipeline_graphics(self.pipeline.clone())
+            .unwrap()
+            .push_constants(self.pipeline.layout().clone(), 0, push_constants)
+            .unwrap()
+            .bind_vertex_buffers(0, self.vertex_buffer.clone())
+            .unwrap();
+
+        unsafe {
+            builder
+                .draw(self.vertex_buffer.len() as u32, 1, 0, 0)
+                .unwrap();
+        }
+
+        builder.end_render_pass(Default::default()).unwrap();
+
+        let command_buffer = builder.build().unwrap();
+
+        before_future
+            .then_execute(self.queue.clone(), command_buffer)
+            .unwrap()
+            .boxed()
+    }
+}
+
+// 4. Estado principal de la aplicación
+struct App {
+    context: VulkanoContext,
+    windows: VulkanoWindows,
+    triangle_renderer: Option<TriangleRenderer>,
+    gui: Option<Gui>,
+    // Variables controladas por egui
+    rotacion: f32,
+    color_fondo: [f32; 3],
+}
+
+impl App {
+    fn new() -> Self {
+        Self {
+            context: VulkanoContext::new(VulkanoConfig::default()),
+            windows: VulkanoWindows::default(),
+            triangle_renderer: None,
+            gui: None,
+            rotacion: 0.0,
+            color_fondo: [0.1, 0.12, 0.15],
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.gui.is_none() {
+            let window_id = self.windows.create_window(
+                event_loop,
+                &self.context,
+                &WindowDescriptor {
+                    title: "Triángulo Vulkano + Egui + Test".to_string(),
+                    width: 512.0,
+                    height: 512.0,
+                    ..Default::default()
+                },
+                |ci| {
+                    ci.image_format = Format::B8G8R8A8_UNORM;
+                },
+            );
+            let renderer = self.windows.get_primary_renderer().unwrap();
+            let format = renderer.swapchain_format();
+            self.triangle_renderer = Some(TriangleRenderer::new(&self.context, format));
+            self.gui = Some(Gui::new(
+                event_loop,
+                renderer.surface(),
+                renderer.graphics_queue(),
+                format,
+                GuiConfig {
+                    allow_srgb_render_target: true,
+                    is_overlay: true,
+                    ..Default::default()
+                },
+            ));
+            if let Some(window) = self.windows.get_window(window_id) {
+                window.request_redraw();
+            }
+        }
+    }
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        let Some(renderer) = self.windows.get_primary_renderer_mut() else {
+            return;
+        };
+        if let Some(gui) = &mut self.gui {
+            let _ = gui.update(&event);
+        }
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                renderer.resize();
+            }
+
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(key_code),
+                        state,
+                        ..
+                    },
+                ..
+            } => {
+                let presionado = state == ElementState::Pressed;
+
+                let (Some(tri_renderer)) = (&mut self.triangle_renderer) else {
+                    return;
+                };
+
+                match key_code {
+                    KeyCode::ArrowLeft => tri_renderer.mover_izquierda = presionado,
+                    _ => {}
+                }
+            }
+
+            WindowEvent::RedrawRequested => {
+                let (Some(gui), Some(tri_renderer)) = (&mut self.gui, &self.triangle_renderer)
+                else {
+                    return;
+                };
+                // Definir interfaz de control
+                gui.immediate_ui(|gui| {
+                    let ctx = gui.context();
+                    egui::Window::new("Control de Escena").show(&ctx, |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut self.rotacion, 0.0..=std::f32::consts::TAU)
+                                .text("Rotación"),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label("Color de fondo:");
+                            ui.color_edit_button_rgb(&mut self.color_fondo);
+                        });
+                    });
+                });
+                let before_future = renderer.acquire(None, |_| {}).unwrap();
+                let image_view = renderer.swapchain_image_view();
+                // PASO A: Limpia el fondo y dibuja el triángulo
+                let clear_color = [
+                    self.color_fondo[0],
+                    self.color_fondo[1],
+                    self.color_fondo[2],
+                    1.0,
+                ];
+                let after_triangle = tri_renderer.draw(
+                    before_future,
+                    image_view.clone(),
+                    clear_color,
+                    self.rotacion,
+                );
+                // PASO B: Dibuja la interfaz de egui encima del triángulo
+                let after_gui = gui.draw_on_image(after_triangle, image_view);
+                // PASO C: Presenta el resultado final en pantalla
+                renderer.present(after_gui, true);
+                if let Some(window) = self.windows.get_window(window_id) {
+                    window.request_redraw();
+                }
+            }
+            _ => (),
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(renderer) = self.windows.get_primary_renderer() {
+            renderer.window().request_redraw();
+        }
+    }
+}
+fn main() {
+    let event_loop = EventLoop::new().unwrap();
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = App::new();
+    event_loop.run_app(&mut app).unwrap();
+}
