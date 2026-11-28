@@ -116,27 +116,27 @@ impl TriangleRenderer {
         // Vértices de un triángulo RGB
         let vertices = [
             MyVertex {
-                position: [-0.5 ,  0.5],
+                position: [-0.5, 0.5],
                 color: [1.0, 0.0, 0.0],
             },
             MyVertex {
-                position: [-0.5 ,  -0.5],
+                position: [-0.5, -0.5],
                 color: [0.0, 1.0, 0.0],
             },
             MyVertex {
-                position: [0.5 ,  0.5],
+                position: [0.5, 0.5],
                 color: [0.0, 0.0, 1.0],
             },
             MyVertex {
-                position: [-0.5 ,  -0.5],
+                position: [-0.5, -0.5],
                 color: [0.0, 0.0, 1.0],
             },
             MyVertex {
-                position: [0.5  , -0.5],
+                position: [0.5, -0.5],
                 color: [0.0, 0.0, 1.0],
             },
             MyVertex {
-                position: [0.5 ,  0.5],
+                position: [0.5, 0.5],
                 color: [0.0, 0.0, 1.0],
             },
         ];
@@ -175,7 +175,6 @@ impl TriangleRenderer {
                     },
                 )
         .unwrap();
-
 
         // RenderPass con LoadOp::Load para el segundo cuadro (no borra el primero)
         let render_pass_load = vulkano::single_pass_renderpass!(
@@ -273,7 +272,8 @@ impl TriangleRenderer {
         image_view: Arc<ImageView>,
         clear_color: Option<[f32; 4]>,
         angle: f32,
-        desplazamiento: f32
+        desplazamiento: f32,
+        id: i32,
     ) -> Box<dyn GpuFuture> {
         let extent = image_view.image().extent();
 
@@ -306,7 +306,7 @@ impl TriangleRenderer {
         };
 
         let mut modelo =
-            Mat4::from_translation(Vec3::new(0.0, 0.0, 0.5)) 
+            Mat4::from_translation(Vec3::new(0.0, 0.0, 0.5))
         //* Mat4::from_rotation_y(angle)
         ;
 
@@ -316,10 +316,9 @@ impl TriangleRenderer {
 
         let vista = view::look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y);
 
-        let proyeccion = proj::vulkan::perspective(45.0_f32.to_radians(), 1.25, 0.1, 1000.0);
+        let proyeccion = proj::vulkan::perspective(45.0_f32.to_radians(), 1.25, 0.1, 100.0);
 
         let mvp = proyeccion * vista * modelo;
-
 
         let push_constants = vs::PushConstants {
             mvp: mvp.to_cols_array_2d().into(),
@@ -380,7 +379,8 @@ struct App {
     // Variables controladas por egui
     rotacion: f32,
     color_fondo: [f32; 3],
-    des : f32,
+    des: f32,
+    des2: f32,
 }
 
 impl App {
@@ -393,13 +393,12 @@ impl App {
             rotacion: 0.0,
             color_fondo: [0.1, 0.12, 0.15],
             des: 1.0,
+            des2: 1.0,
         }
     }
 }
 
 impl ApplicationHandler for App {
-
-
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gui.is_none() {
             let window_id = self.windows.create_window(
@@ -468,37 +467,54 @@ impl ApplicationHandler for App {
                     return;
                 };
 
+                match key_code {
+                    KeyCode::ArrowLeft => {
+                        //tri_renderer.mover_izquierda = presionado;
+                        self.des += 0.1;
+                    }
 
+                    KeyCode::ArrowRight => {
+                        //tri_renderer.mover_izquierda = presionado;
+                        self.des -= 0.1;
+                    }
+                    KeyCode::KeyA => {
+                        //tri_renderer.mover_izquierda = presionado;
+                        self.des2 += 0.1;
+                    }
 
-                               match key_code {
-                    KeyCode::ArrowLeft => {tri_renderer.mover_izquierda = presionado; self.des +=0.1;}
+                    KeyCode::KeyD => {
+                        //tri_renderer.mover_izquierda = presionado;
+                        self.des2 -= 0.1;
+                    }
 
-                    KeyCode::ArrowRight => {tri_renderer.mover_izquierda = presionado; self.des -=0.1;}
                     _ => {}
                 }
             }
 
-            WindowEvent::RedrawRequested => {      
-
-                let (Some(gui), Some(tri_renderer))= (&mut self.gui, &self.triangle_renderer)
+            WindowEvent::RedrawRequested => {
+                let (Some(gui), Some(tri_renderer)) = (&mut self.gui, &self.triangle_renderer)
                 else {
                     return;
                 };
                 // Definir interfaz de control
                 gui.immediate_ui(|gui| {
                     let ctx = gui.context();
-                    
-                    egui::Window::new(RichText::new("Control de Escena").size(12.0)).show(&ctx, |ui| {
-                        ui.add(
-                            egui::Slider::new(&mut self.rotacion, 0.0..=std::f32::consts::TAU)
-                                .text("Rotación"),
-                        );
-                        ui.horizontal(|ui| {
-                            ui.label("Color de fondo:");
-                            ui.color_edit_button_rgb(&mut self.color_fondo);
-                        });
-                    });
+
+                    egui::Window::new(RichText::new("Control de Escena").size(12.0)).show(
+                        &ctx,
+                        |ui| {
+                            ui.add(
+                                egui::Slider::new(&mut self.rotacion, 0.0..=std::f32::consts::TAU)
+                                    .text("Rotación"),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label("Color de fondo:");
+                                ui.color_edit_button_rgb(&mut self.color_fondo);
+                            });
+                        },
+                    );
                 });
+
                 let before_future = renderer.acquire(None, |_| {}).unwrap();
                 let image_view = renderer.swapchain_image_view();
                 // PASO A: Limpia el fondo y dibuja el triángulo
@@ -509,31 +525,29 @@ impl ApplicationHandler for App {
                     1.0,
                 ];
 
-
                 let after_triangle = tri_renderer.draw(
                     before_future,
                     image_view.clone(),
                     Some(clear_color),
                     self.rotacion,
-                    0.25 - self.des
+                    0.25 - self.des,
+                    0,
                 );
 
- let after_cuadro = tri_renderer.draw(
+                let after_cuadro = tri_renderer.draw(
                     after_triangle,
                     image_view.clone(),
                     None,
                     self.rotacion,
-                    1.75 - self.des
+                    1.75 - self.des2,
+                    1,
                 );
 
-                
                 // PASO B: Dibuja la interfaz de egui encima del triángulo
-                let  after_gui = gui.draw_on_image(after_cuadro, image_view);
+                let after_gui = gui.draw_on_image(after_cuadro, image_view);
                 // PASO C: Presenta el resultado final en pantalla
                 renderer.present(after_gui, true);
 
-
-              
                 if let Some(window) = self.windows.get_window(window_id) {
                     window.request_redraw();
                 }
