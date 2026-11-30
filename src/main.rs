@@ -20,20 +20,20 @@ use vulkano::pipeline::graphics::vertex_input::{Vertex, VertexDefinition};
 use vulkano::pipeline::graphics::viewport::{Viewport, ViewportState};
 use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
 use vulkano::pipeline::{
-    GraphicsPipeline, Pipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
+    GraphicsPipeline, Pipeline, PipelineLayout, PipelineShaderStageCreateInfo,
 };
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass, Subpass};
 use vulkano::sync::GpuFuture;
 use vulkano_util::context::{VulkanoConfig, VulkanoContext};
 use vulkano_util::window::{VulkanoWindows, WindowDescriptor};
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event::{KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::WindowId;
 
 use glam::camera::rh::{proj, view};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 // 1. Estructura de los vértices del triángulo
 #[derive(BufferContents, Vertex)]
@@ -45,6 +45,13 @@ struct MyVertex {
     color: [f32; 3],
 }
 
+#[derive(BufferContents, Vertex, Clone, Copy)]
+#[repr(C)]
+pub struct InstanceData {
+    #[format(R32_SFLOAT)]
+    pub desplazamiento: f32,
+}
+
 // 2. Shaders GLSL compilados automáticamente a SPIR-V
 mod vs {
     vulkano_shaders::shader! {
@@ -53,13 +60,14 @@ mod vs {
             #version 450
             layout(location = 0) in vec2 position;
             layout(location = 1) in vec3 color;
+layout(location = 2) in float desplazamiento; // <-- Viene de tu vector de instancias
+
             layout(location = 0) out vec3 v_color;
 
             // Recibe el ángulo desde Rust (egui)
             layout(push_constant) uniform PushConstants {
                 mat4 mvp;
                 float angle;
-                float desplazamiento;
             } pc;
 
             void main() {
@@ -67,7 +75,7 @@ mod vs {
                 float c = cos(pc.angle);
                 mat2 rot = mat2(c, -s, s, c);
                 vec2 pos = position;
-                pos.x = pos.x + pc.desplazamiento;
+                pos.x = pos.x + desplazamiento;
                 gl_Position = pc.mvp * vec4( pos * rot, 0.0, 1.0);
                 v_color = color;
             }
@@ -94,13 +102,15 @@ mod fs {
 struct TriangleRenderer {
     device: Arc<Device>,
     queue: Arc<Queue>,
+    memory_allocator: Arc<StandardMemoryAllocator>, // <-- Guardamos el allocator
     command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     vertex_buffer: Subbuffer<[MyVertex]>,
     render_pass: Arc<RenderPass>,
 
-    render_pass_load: Arc<RenderPass>,
     pipeline: Arc<GraphicsPipeline>,
     pub mover_izquierda: bool,
+    pub mvp_: Mat4,
+    pub posicion: Vec2,
 }
 
 impl TriangleRenderer {
@@ -142,7 +152,7 @@ impl TriangleRenderer {
         ];
 
         let vertex_buffer = Buffer::from_iter(
-            memory_allocator,
+            memory_allocator.clone(),
             BufferCreateInfo {
                 usage: BufferUsage::VERTEX_BUFFER,
                 ..Default::default()
@@ -176,26 +186,6 @@ impl TriangleRenderer {
                 )
         .unwrap();
 
-        // RenderPass con LoadOp::Load para el segundo cuadro (no borra el primero)
-        let render_pass_load = vulkano::single_pass_renderpass!(
-            device.clone(),
-            attachments: {
-                color: {
-                    format: format,
-                    samples: 1,
-                    load_op: Load, // <-- Conserva lo dibujado previamente
-                    store_op: Store,
-                    initial_layout: vulkano::image::ImageLayout::ColorAttachmentOptimal,
-                    final_layout: vulkano::image::ImageLayout::ColorAttachmentOptimal,
-                },
-            },
-            pass: {
-                color: [color],
-                depth_stencil: {},
-            },
-        )
-        .unwrap();
-
         let vs = vs::load(device.clone())
             .unwrap()
             .entry_point("main")
@@ -205,7 +195,9 @@ impl TriangleRenderer {
             .entry_point("main")
             .unwrap();
 
-        let vertex_input_state = MyVertex::per_vertex().definition(&vs).unwrap();
+        let vertex_input_state = [MyVertex::per_vertex(), InstanceData::per_instance()]
+            .definition(&vs)
+            .unwrap();
         let stages = [
             PipelineShaderStageCreateInfo::new(vs),
             PipelineShaderStageCreateInfo::new(fs),
@@ -258,33 +250,46 @@ impl TriangleRenderer {
             device,
             queue,
             command_buffer_allocator,
+            memory_allocator,
             vertex_buffer,
             render_pass,
-            render_pass_load,
             pipeline,
             mover_izquierda: false,
+            mvp_: Mat4::IDENTITY,
+            posicion: Vec2::new(0.0, 0.0),
         }
     }
 
     fn draw(
-        &self,
+        &mut self,
         before_future: Box<dyn GpuFuture>,
         image_view: Arc<ImageView>,
-        clear_color: Option<[f32; 4]>,
+        clear_color: [f32; 4],
         angle: f32,
-        desplazamiento: f32,
-        id: i32,
+        instancias: &[InstanceData], // <-- Tu vector de instancias desde App
     ) -> Box<dyn GpuFuture> {
+        if instancias.is_empty() {
+            return before_future;
+        }
+        // Creamos el instance_buffer dinámicamente desde tu vector de Rust
+        let instance_buffer = Buffer::from_iter(
+            self.memory_allocator.clone(),
+            BufferCreateInfo {
+                usage: BufferUsage::VERTEX_BUFFER,
+                ..Default::default()
+            },
+            AllocationCreateInfo {
+                memory_type_filter: MemoryTypeFilter::PREFER_DEVICE
+                    | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
+                ..Default::default()
+            },
+            instancias.iter().copied(),
+        )
+        .unwrap();
         let extent = image_view.image().extent();
 
-        // Elegimos qué RenderPass usar según si hay color de limpieza o no
-        let (rp, clear_values) = match clear_color {
-            Some(color) => (self.render_pass.clone(), vec![Some(color.into())]),
-            None => (self.render_pass_load.clone(), vec![None]),
-        };
-
         let framebuffer = Framebuffer::new(
-            rp,
+            self.render_pass.clone(),
             FramebufferCreateInfo {
                 attachments: vec![image_view],
                 ..Default::default()
@@ -320,19 +325,21 @@ impl TriangleRenderer {
 
         let mvp = proyeccion * vista * modelo;
 
+        self.mvp_ = mvp;
+
         let push_constants = vs::PushConstants {
             mvp: mvp.to_cols_array_2d().into(),
             angle: angle.into(),
-            desplazamiento: desplazamiento,
         };
 
         let mut scissor = vulkano::pipeline::graphics::viewport::Scissor::default();
-        scissor.extent = [*extent.first().unwrap(), *extent.get(1).unwrap()];
+        //        scissor.extent = [*extent.first().unwrap(), *extent.get(1).unwrap()];
+        scissor.extent = [extent[0], extent[1]];
 
         builder
             .begin_render_pass(
                 RenderPassBeginInfo {
-                    clear_values,
+                    clear_values: vec![Some(clear_color.into())],
                     ..RenderPassBeginInfo::framebuffer(framebuffer)
                 },
                 SubpassBeginInfo {
@@ -349,12 +356,17 @@ impl TriangleRenderer {
             .unwrap()
             .push_constants(self.pipeline.layout().clone(), 0, push_constants)
             .unwrap()
-            .bind_vertex_buffers(0, self.vertex_buffer.clone())
+            .bind_vertex_buffers(0, (self.vertex_buffer.clone(), instance_buffer.clone()))
             .unwrap();
 
         unsafe {
             builder
-                .draw(self.vertex_buffer.len() as u32, 1, 0, 0)
+                .draw(
+                    self.vertex_buffer.len() as u32,
+                    instance_buffer.len() as u32,
+                    0,
+                    0,
+                )
                 .unwrap();
         }
 
@@ -456,13 +468,11 @@ impl ApplicationHandler for App {
                 event:
                     KeyEvent {
                         physical_key: PhysicalKey::Code(key_code),
-                        state,
+                        state: _,
                         ..
                     },
                 ..
             } => {
-                let presionado = state == ElementState::Pressed;
-
                 let Some(tri_renderer) = &mut self.triangle_renderer else {
                     return;
                 };
@@ -471,6 +481,8 @@ impl ApplicationHandler for App {
                     KeyCode::ArrowLeft => {
                         //tri_renderer.mover_izquierda = presionado;
                         self.des += 0.1;
+
+                        println!("{}", tri_renderer.mvp_);
                     }
 
                     KeyCode::ArrowRight => {
@@ -492,7 +504,7 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::RedrawRequested => {
-                let (Some(gui), Some(tri_renderer)) = (&mut self.gui, &self.triangle_renderer)
+                let (Some(gui), Some(tri_renderer)) = (&mut self.gui, &mut self.triangle_renderer)
                 else {
                     return;
                 };
@@ -517,34 +529,31 @@ impl ApplicationHandler for App {
 
                 let before_future = renderer.acquire(None, |_| {}).unwrap();
                 let image_view = renderer.swapchain_image_view();
-                // PASO A: Limpia el fondo y dibuja el triángulo
-                let clear_color = [
-                    self.color_fondo[0],
-                    self.color_fondo[1],
-                    self.color_fondo[2],
-                    1.0,
+                let instancias = vec![
+                    InstanceData {
+                        desplazamiento: self.des,
+                    },
+                    InstanceData {
+                        desplazamiento: self.des2,
+                    },
+                    // Puedes agregar una tercera, cuarta, etc. aquí mismo:
+                    // InstanceData { desplazamiento: 2.5 },
                 ];
 
-                let after_triangle = tri_renderer.draw(
+                let after_future = tri_renderer.draw(
                     before_future,
                     image_view.clone(),
-                    Some(clear_color),
+                    [
+                        self.color_fondo[0],
+                        self.color_fondo[1],
+                        self.color_fondo[2],
+                        1.0,
+                    ],
                     self.rotacion,
-                    0.25 - self.des,
-                    0,
+                    &instancias,
                 );
-
-                let after_cuadro = tri_renderer.draw(
-                    after_triangle,
-                    image_view.clone(),
-                    None,
-                    self.rotacion,
-                    1.75 - self.des2,
-                    1,
-                );
-
                 // PASO B: Dibuja la interfaz de egui encima del triángulo
-                let after_gui = gui.draw_on_image(after_cuadro, image_view);
+                let after_gui = gui.draw_on_image(after_future, image_view);
                 // PASO C: Presenta el resultado final en pantalla
                 renderer.present(after_gui, true);
 
