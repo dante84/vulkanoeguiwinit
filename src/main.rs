@@ -1,6 +1,7 @@
 use egui_winit_vulkano::egui::RichText;
 use egui_winit_vulkano::{Gui, GuiConfig, egui};
 use std::sync::Arc;
+use std::vec;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::command_buffer::{
@@ -10,6 +11,7 @@ use vulkano::command_buffer::{
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
+use vulkano::instance;
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
 use vulkano::pipeline::graphics::GraphicsPipelineCreateInfo;
 use vulkano::pipeline::graphics::color_blend::{ColorBlendAttachmentState, ColorBlendState};
@@ -529,6 +531,8 @@ impl ApplicationHandler for App {
 
                 let before_future = renderer.acquire(None, |_| {}).unwrap();
                 let image_view = renderer.swapchain_image_view();
+
+                /*
                 let instancias = vec![
                     InstanceData {
                         desplazamiento: self.des,
@@ -538,7 +542,16 @@ impl ApplicationHandler for App {
                     },
                     // Puedes agregar una tercera, cuarta, etc. aquí mismo:
                     // InstanceData { desplazamiento: 2.5 },
-                ];
+                ];*/
+
+                let mut instancias = Vec::new();
+
+                for i in -2..1 {
+                    let instancia = InstanceData {
+                        desplazamiento: (i as f32) * 1.0,
+                    };
+                    instancias.push(instancia);
+                }
 
                 let after_future = tri_renderer.draw(
                     before_future,
