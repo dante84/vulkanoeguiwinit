@@ -35,7 +35,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::WindowId;
 
 use glam::camera::rh::{proj, view};
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3, vec2};
 
 // 1. Estructura de los vértices del triángulo
 #[derive(BufferContents, Vertex)]
@@ -52,6 +52,8 @@ struct MyVertex {
 pub struct InstanceData {
     #[format(R32_SFLOAT)]
     pub desplazamiento: f32,
+    #[format(R32G32_SFLOAT)]
+    pub pos_instancia: [f32; 2],
 }
 
 // 2. Shaders GLSL compilados automáticamente a SPIR-V
@@ -62,7 +64,8 @@ mod vs {
             #version 450
             layout(location = 0) in vec2 position;
             layout(location = 1) in vec3 color;
-layout(location = 2) in float desplazamiento; // <-- Viene de tu vector de instancias
+            layout(location = 2) in float desplazamiento; // <-- Viene de tu vector de instancias
+            layout(location = 3) in vec2 pos_instancia;
 
             layout(location = 0) out vec3 v_color;
 
@@ -78,6 +81,7 @@ layout(location = 2) in float desplazamiento; // <-- Viene de tu vector de insta
                 mat2 rot = mat2(c, -s, s, c);
                 vec2 pos = position;
                 pos.x = pos.x + desplazamiento;
+                pos.x = pos.x + pos_instancia.x;
                 gl_Position = pc.mvp * vec4( pos * rot, 0.0, 1.0);
                 v_color = color;
             }
@@ -112,7 +116,6 @@ struct TriangleRenderer {
     pipeline: Arc<GraphicsPipeline>,
     pub mover_izquierda: bool,
     pub mvp_: Mat4,
-    pub posicion: Vec2,
 }
 
 impl TriangleRenderer {
@@ -258,7 +261,6 @@ impl TriangleRenderer {
             pipeline,
             mover_izquierda: false,
             mvp_: Mat4::IDENTITY,
-            posicion: Vec2::new(0.0, 0.0),
         }
     }
 
@@ -546,10 +548,12 @@ impl ApplicationHandler for App {
 
                 let mut instancias = Vec::new();
 
-                for i in -2..1 {
+                for i in -2..2 {
                     let instancia = InstanceData {
                         desplazamiento: (i as f32) * 1.0,
+                        pos_instancia: [self.des, 0.0],
                     };
+
                     instancias.push(instancia);
                 }
 
