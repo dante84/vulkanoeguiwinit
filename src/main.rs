@@ -11,7 +11,6 @@ use vulkano::command_buffer::{
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
-use vulkano::instance;
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
 use vulkano::pipeline::graphics::GraphicsPipelineCreateInfo;
 use vulkano::pipeline::graphics::color_blend::{ColorBlendAttachmentState, ColorBlendState};
@@ -35,10 +34,10 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::WindowId;
 
 use glam::camera::rh::{proj, view};
-use glam::{Mat4, Vec2, Vec3, vec2};
+use glam::{Mat4, Vec3, Vec4};
 
 // 1. Estructura de los vértices del triángulo
-#[derive(BufferContents, Vertex)]
+#[derive(BufferContents, Vertex, Clone)]
 #[repr(C)]
 struct MyVertex {
     #[format(R32G32_SFLOAT)]
@@ -54,6 +53,10 @@ pub struct InstanceData {
     pub desplazamiento: f32,
     #[format(R32G32_SFLOAT)]
     pub pos_instancia: [f32; 2],
+    #[format(R32_SINT)]
+    pub id: i32,
+    #[format(R32G32B32A32_SFLOAT)]
+    pub posicion_final: [f32; 4],
 }
 
 // 2. Shaders GLSL compilados automáticamente a SPIR-V
@@ -66,6 +69,8 @@ mod vs {
             layout(location = 1) in vec3 color;
             layout(location = 2) in float desplazamiento; // <-- Viene de tu vector de instancias
             layout(location = 3) in vec2 pos_instancia;
+            layout(location = 4) in int id;
+            layout(location = 5) in vec4 posicion_final;
 
             layout(location = 0) out vec3 v_color;
 
@@ -76,14 +81,29 @@ mod vs {
             } pc;
 
             void main() {
+
                 float s = sin(pc.angle);
                 float c = cos(pc.angle);
                 mat2 rot = mat2(c, -s, s, c);
-                vec2 pos = position;
-                pos.x = pos.x + desplazamiento;
-                pos.x = pos.x + pos_instancia.x;
-                gl_Position = pc.mvp * vec4( pos * rot, 0.0, 1.0);
+
+                if( id == 0 ){
+
+                    vec2 pos = position;
+
+                    pos.x = pos.x + desplazamiento;
+                    pos.x = pos.x + pos_instancia.x;
+
+                    gl_Position = pc.mvp * vec4( pos * rot, 0.0, 1.0);
+
+                }else{
+
+                   gl_Position = pc.mvp * vec4( position * rot, 0.0, 1.0);
+
+                }
+
+//                gl_Position = posicion_final;
                 v_color = color;
+
             }
         ",
     }
@@ -116,6 +136,7 @@ struct TriangleRenderer {
     pipeline: Arc<GraphicsPipeline>,
     pub mover_izquierda: bool,
     pub mvp_: Mat4,
+    pub vertices_cpu: [MyVertex; 6],
 }
 
 impl TriangleRenderer {
@@ -155,6 +176,8 @@ impl TriangleRenderer {
                 color: [0.0, 0.0, 1.0],
             },
         ];
+
+        let vertices_cpu = vertices.clone();
 
         let vertex_buffer = Buffer::from_iter(
             memory_allocator.clone(),
@@ -261,6 +284,7 @@ impl TriangleRenderer {
             pipeline,
             mover_izquierda: false,
             mvp_: Mat4::IDENTITY,
+            vertices_cpu: vertices_cpu,
         }
     }
 
@@ -477,21 +501,19 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => {
-                let Some(tri_renderer) = &mut self.triangle_renderer else {
+                let Some(_tri_renderer) = &mut self.triangle_renderer else {
                     return;
                 };
 
                 match key_code {
                     KeyCode::ArrowLeft => {
                         //tri_renderer.mover_izquierda = presionado;
-                        self.des += 0.1;
-
-                        println!("{}", tri_renderer.mvp_);
+                        self.des -= 0.1;
                     }
 
                     KeyCode::ArrowRight => {
                         //tri_renderer.mover_izquierda = presionado;
-                        self.des -= 0.1;
+                        self.des += 0.1;
                     }
                     KeyCode::KeyA => {
                         //tri_renderer.mover_izquierda = presionado;
@@ -548,15 +570,35 @@ impl ApplicationHandler for App {
 
                 let mut instancias = Vec::new();
 
-                for i in -2..2 {
+                for i in 0..=1 {
+                    for mut vertice in tri_renderer.vertices_cpu.clone() {
+                        vertice.position[0] += ((i as f32) * 1.0) + self.des;
+                    }
+
                     let instancia = InstanceData {
                         desplazamiento: (i as f32) * 1.0,
                         pos_instancia: [self.des, 0.0],
+                        id: i,
+                        posicion_final: (tri_renderer.mvp_
+                            * Vec4::new(
+                                tri_renderer.vertices_cpu[i as usize].position[0],
+                                tri_renderer.vertices_cpu[i as usize].position[1],
+                                0.0,
+                                1.0,
+                            ))
+                        .to_array(),
                     };
 
                     instancias.push(instancia);
                 }
-
+                /*
+                                loop {
+                                    for vertice in tri_renderer.vertices_cpu {}
+                                    {
+                                        println!("Tico al otro");
+                                    }
+                                }
+                */
                 let after_future = tri_renderer.draw(
                     before_future,
                     image_view.clone(),
