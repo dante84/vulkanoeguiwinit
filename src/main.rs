@@ -1,6 +1,8 @@
 use egui_winit_vulkano::egui::RichText;
 use egui_winit_vulkano::{Gui, GuiConfig, egui};
+use vulkano::instance;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use std::vec;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
@@ -86,20 +88,19 @@ mod vs {
                 float c = cos(pc.angle);
                 mat2 rot = mat2(c, -s, s, c);
 
-                if( id == 0 ){
+                //if( id == 0 ){
 
                     vec2 pos = position;
 
-                    pos.x = pos.x + desplazamiento;
-                    pos.x = pos.x + pos_instancia.x;
+                    pos.x = pos.x + desplazamiento + pos_instancia.x;
 
                     gl_Position = pc.mvp * vec4( pos * rot, 0.0, 1.0);
 
-                }else{
+                /*}else{
 
                    gl_Position = pc.mvp * vec4( position * rot, 0.0, 1.0);
 
-                }
+                }*/
 
 //                gl_Position = posicion_final;
                 v_color = color;
@@ -421,6 +422,7 @@ struct App {
     color_fondo: [f32; 3],
     des: f32,
     des2: f32,
+    ultimo_print: Instant,
 }
 
 impl App {
@@ -434,6 +436,7 @@ impl App {
             color_fondo: [0.1, 0.12, 0.15],
             des: 1.0,
             des2: 1.0,
+                        ultimo_print: Instant::now(),
         }
     }
 }
@@ -571,13 +574,10 @@ impl ApplicationHandler for App {
                 let mut instancias = Vec::new();
 
                 for i in 0..=1 {
-                    for mut vertice in tri_renderer.vertices_cpu.clone() {
-                        vertice.position[0] += ((i as f32) * 1.0) + self.des;
-                    }
-
+                   
                     let instancia = InstanceData {
                         desplazamiento: (i as f32) * 1.0,
-                        pos_instancia: [self.des, 0.0],
+                        pos_instancia: if i == 0 { [self.des2, 0.0] } else { [self.des, 0.0] },
                         id: i,
                         posicion_final: (tri_renderer.mvp_
                             * Vec4::new(
@@ -591,14 +591,47 @@ impl ApplicationHandler for App {
 
                     instancias.push(instancia);
                 }
-                /*
-                                loop {
-                                    for vertice in tri_renderer.vertices_cpu {}
-                                    {
-                                        println!("Tico al otro");
-                                    }
-                                }
-                */
+
+                let instancia1 = &instancias.get(0);
+                let instancia2 = &instancias.get(1);
+
+                if let Some(inst1) = instancia1{
+                   if let Some(inst2) = instancia2{ 
+                      for vertice in tri_renderer.vertices_cpu.clone(){
+
+                          let mut position1 = vertice.position;
+                          position1[0] = vertice.position[0] + inst1.desplazamiento + inst1.pos_instancia[0];
+                          let gl_position1 =  tri_renderer.mvp_ * Vec4::new(position1[0],position1[1],0.0,1.0);          
+
+                          let mut position2 = vertice.position;
+                          position2[0] = vertice.position[0] + inst2.desplazamiento + inst2.pos_instancia[0];
+                          let gl_position2 =  tri_renderer.mvp_ * Vec4::new(position2[0],position2[1],0.0,1.0); 
+
+                          // Verificamos si ha pasado 1 segundo sin bloquear el renderizado
+                if self.ultimo_print.elapsed() >= Duration::from_secs(1) {
+                    println!("Ha pasado 1 segundo");
+                                println!("1 {}{}{}{}",gl_position1[0],gl_position1[1],gl_position1[2],gl_position1[3]);
+                             println!("2 {}{}{}{}",gl_position2[0],gl_position2[1],gl_position1[2],gl_position1[3]);
+                 
+                    
+                    // Reiniciamos el contador para el siguiente segundo
+                    self.ultimo_print = Instant::now();
+                }
+
+
+                          if gl_position1[0] <= gl_position2[0] && gl_position1[1] >= gl_position2[1]{
+                             println!("Chocaron");
+                             println!("1 {}{}",gl_position1[0],gl_position1[1]);
+                             println!("2 {}{}",gl_position2[0],gl_position2[1]);
+                          }
+
+                      }
+                    }
+                }
+                
+                                
+                                
+                
                 let after_future = tri_renderer.draw(
                     before_future,
                     image_view.clone(),
