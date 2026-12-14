@@ -1,6 +1,5 @@
 use egui_winit_vulkano::egui::RichText;
 use egui_winit_vulkano::{Gui, GuiConfig, egui};
-use vulkano::instance;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::vec;
@@ -13,6 +12,7 @@ use vulkano::command_buffer::{
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
+use vulkano::instance;
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
 use vulkano::pipeline::graphics::GraphicsPipelineCreateInfo;
 use vulkano::pipeline::graphics::color_blend::{ColorBlendAttachmentState, ColorBlendState};
@@ -153,14 +153,14 @@ impl TriangleRenderer {
         // Vértices de un triángulo RGB
         let vertices = [
             MyVertex {
-                position: [-0.5, 0.5],
-                color: [1.0, 0.0, 0.0],
-            },
-            MyVertex {
                 position: [-0.5, -0.5],
                 color: [0.0, 1.0, 0.0],
             },
             MyVertex {
+                position: [-0.5, 0.5],
+                color: [1.0, 0.0, 0.0],
+            },
+            MyVertex {
                 position: [0.5, 0.5],
                 color: [0.0, 0.0, 1.0],
             },
@@ -169,11 +169,11 @@ impl TriangleRenderer {
                 color: [0.0, 0.0, 1.0],
             },
             MyVertex {
-                position: [0.5, -0.5],
+                position: [0.5, 0.5],
                 color: [0.0, 0.0, 1.0],
             },
             MyVertex {
-                position: [0.5, 0.5],
+                position: [0.5, -0.5],
                 color: [0.0, 0.0, 1.0],
             },
         ];
@@ -436,7 +436,7 @@ impl App {
             color_fondo: [0.1, 0.12, 0.15],
             des: 1.0,
             des2: 1.0,
-                        ultimo_print: Instant::now(),
+            ultimo_print: Instant::now(),
         }
     }
 }
@@ -574,10 +574,13 @@ impl ApplicationHandler for App {
                 let mut instancias = Vec::new();
 
                 for i in 0..=1 {
-                   
                     let instancia = InstanceData {
                         desplazamiento: (i as f32) * 1.0,
-                        pos_instancia: if i == 0 { [self.des2, 0.0] } else { [self.des, 0.0] },
+                        pos_instancia: if i == 0 {
+                            [self.des2, 0.0]
+                        } else {
+                            [self.des, 0.0]
+                        },
                         id: i,
                         posicion_final: (tri_renderer.mvp_
                             * Vec4::new(
@@ -595,43 +598,58 @@ impl ApplicationHandler for App {
                 let instancia1 = &instancias.get(0);
                 let instancia2 = &instancias.get(1);
 
-                if let Some(inst1) = instancia1{
-                   if let Some(inst2) = instancia2{ 
-                      for vertice in tri_renderer.vertices_cpu.clone(){
+                let mut vec_posiciones1 = Vec::new();
+                let mut vec_posiciones2 = Vec::new();
 
-                          let mut position1 = vertice.position;
-                          position1[0] = vertice.position[0] + inst1.desplazamiento + inst1.pos_instancia[0];
-                          let gl_position1 =  tri_renderer.mvp_ * Vec4::new(position1[0],position1[1],0.0,1.0);          
+                if let Some(inst1) = instancia1 {
+                    if let Some(inst2) = instancia2 {
+                        for vertice in tri_renderer.vertices_cpu.clone() {
+                            let mut position1 = vertice.position;
+                            position1[0] =
+                                vertice.position[0] + inst1.desplazamiento + inst1.pos_instancia[0];
+                            let gl_position1 =
+                                tri_renderer.mvp_ * Vec4::new(position1[0], position1[1], 0.0, 1.0);
 
-                          let mut position2 = vertice.position;
-                          position2[0] = vertice.position[0] + inst2.desplazamiento + inst2.pos_instancia[0];
-                          let gl_position2 =  tri_renderer.mvp_ * Vec4::new(position2[0],position2[1],0.0,1.0); 
+                            vec_posiciones1.push(gl_position1);
 
-                          // Verificamos si ha pasado 1 segundo sin bloquear el renderizado
+                            let mut position2 = vertice.position;
+                            position2[0] =
+                                vertice.position[0] + inst2.desplazamiento + inst2.pos_instancia[0];
+                            let gl_position2 =
+                                tri_renderer.mvp_ * Vec4::new(position2[0], position2[1], 0.0, 1.0);
+
+                            vec_posiciones2.push(gl_position2);
+
+                            // Verificamos si ha pasado 1 segundo sin bloquear el renderizado
+                            /*
+                            if gl_position1[0] <= gl_position2[0]
+                                && gl_position1[1] >= gl_position2[1]
+                            {
+                                println!("Chocaron");
+                                println!("1 {}{}", gl_position1[0], gl_position1[1]);
+                                println!("2 {}{}", gl_position2[0], gl_position2[1]);
+                            }*/
+                        }
+                    }
+                }
+
+                let pos1 = (vec_posiciones1[2].x, vec_posiciones1[5].x);
+
+                let pos2 = (vec_posiciones2[0].x, vec_posiciones2[1].x);
+
+                if (pos2.0 <= pos1.0) || (pos2.1 <= pos1.1) {
+                    println!("overlapearon");
+                }
+
                 if self.ultimo_print.elapsed() >= Duration::from_secs(1) {
-                    println!("Ha pasado 1 segundo");
-                                println!("1 {}{}{}{}",gl_position1[0],gl_position1[1],gl_position1[2],gl_position1[3]);
-                             println!("2 {}{}{}{}",gl_position2[0],gl_position2[1],gl_position1[2],gl_position1[3]);
-                 
-                    
+                    println!("1 {:?}", vec_posiciones1);
+
+                    // println!("2 {:?}", vec_posiciones2);
+
                     // Reiniciamos el contador para el siguiente segundo
                     self.ultimo_print = Instant::now();
                 }
 
-
-                          if gl_position1[0] <= gl_position2[0] && gl_position1[1] >= gl_position2[1]{
-                             println!("Chocaron");
-                             println!("1 {}{}",gl_position1[0],gl_position1[1]);
-                             println!("2 {}{}",gl_position2[0],gl_position2[1]);
-                          }
-
-                      }
-                    }
-                }
-                
-                                
-                                
-                
                 let after_future = tri_renderer.draw(
                     before_future,
                     image_view.clone(),
