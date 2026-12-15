@@ -12,7 +12,6 @@ use vulkano::command_buffer::{
 use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::view::ImageView;
-use vulkano::instance;
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter, StandardMemoryAllocator};
 use vulkano::pipeline::graphics::GraphicsPipelineCreateInfo;
 use vulkano::pipeline::graphics::color_blend::{ColorBlendAttachmentState, ColorBlendState};
@@ -59,6 +58,10 @@ pub struct InstanceData {
     pub id: i32,
     #[format(R32G32B32A32_SFLOAT)]
     pub posicion_final: [f32; 4],
+    #[format(R32_UINT)]
+    alternar_color: u32,
+     #[format(R32_UINT)]
+    es_disparo: u32,
 }
 
 // 2. Shaders GLSL compilados automáticamente a SPIR-V
@@ -73,6 +76,9 @@ mod vs {
             layout(location = 3) in vec2 pos_instancia;
             layout(location = 4) in int id;
             layout(location = 5) in vec4 posicion_final;
+            layout(location = 6) in uint alternar_color;
+            layout(location = 7) in vec2 escala;
+
 
             layout(location = 0) out vec3 v_color;
 
@@ -87,6 +93,8 @@ mod vs {
                 float s = sin(pc.angle);
                 float c = cos(pc.angle);
                 mat2 rot = mat2(c, -s, s, c);
+                
+                
 
                 //if( id == 0 ){
 
@@ -103,7 +111,10 @@ mod vs {
                 }*/
 
 //                gl_Position = posicion_final;
-                v_color = color;
+
+                if ( alternar_color == 1 ){
+                     v_color = vec3(0.0);
+                } else v_color = color;
 
             }
         ",
@@ -489,6 +500,9 @@ impl ApplicationHandler for App {
         if let Some(gui) = &mut self.gui {
             let _ = gui.update(&event);
         }
+        
+        let mut disparo = false;
+        
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
@@ -526,6 +540,10 @@ impl ApplicationHandler for App {
                     KeyCode::KeyD => {
                         //tri_renderer.mover_izquierda = presionado;
                         self.des2 -= 0.1;
+                    }
+                    
+                    KeyCode::Space =>{
+                        disparo = true;
                     }
 
                     _ => {}
@@ -577,9 +595,9 @@ impl ApplicationHandler for App {
                     let instancia = InstanceData {
                         desplazamiento: (i as f32) * 1.0,
                         pos_instancia: if i == 0 {
-                            [self.des2, 0.0]
+                            [self.des2 - 2.0, 0.0]
                         } else {
-                            [self.des, 0.0]
+                            [self.des - 1.0, 0.0]
                         },
                         id: i,
                         posicion_final: (tri_renderer.mvp_
@@ -590,9 +608,31 @@ impl ApplicationHandler for App {
                                 1.0,
                             ))
                         .to_array(),
+                        alternar_color: 0,
+                        es_disparo: 0,
                     };
 
                     instancias.push(instancia);
+                }
+                
+                if disparo{
+                   let instancia = InstanceData {
+                        desplazamiento: 1.0,
+                        pos_instancia: [0.0,0.0],
+                        id: 2,
+                        posicion_final: (tri_renderer.mvp_
+                            * Vec4::new(
+                                tri_renderer.vertices_cpu[0].position[0],
+                                tri_renderer.vertices_cpu[0].position[1],
+                                0.0,
+                                1.0,
+                            ))
+                        .to_array(),
+                        alternar_color: 0,
+                        es_disparo: 1,
+                    };
+
+                    instancias.push(instancia); 
                 }
 
                 let instancia1 = &instancias.get(0);
@@ -638,7 +678,7 @@ impl ApplicationHandler for App {
                 let pos2 = (vec_posiciones2[0].x, vec_posiciones2[1].x);
 
                 if (pos2.0 <= pos1.0) || (pos2.1 <= pos1.1) {
-                    println!("overlapearon");
+                    instancias[0].alternar_color = 1;
                 }
 
                 if self.ultimo_print.elapsed() >= Duration::from_secs(1) {
