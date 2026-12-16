@@ -77,7 +77,7 @@ mod vs {
             layout(location = 4) in int id;
             layout(location = 5) in vec4 posicion_final;
             layout(location = 6) in uint alternar_color;
-            layout(location = 7) in vec2 escala;
+            //layout(location = 7) in vec2 escala;
 
 
             layout(location = 0) out vec3 v_color;
@@ -434,10 +434,29 @@ struct App {
     des: f32,
     des2: f32,
     ultimo_print: Instant,
+    disparo: bool,
+    contador_instancias: i32,
+    instancias : Vec<InstanceData>
 }
 
 impl App {
     fn new() -> Self {
+        
+        let mut instancias = Vec::new();
+        
+        for i in 0..=1 {
+                    let instancia = InstanceData {
+                        desplazamiento: (i as f32) * 1.0,
+                        pos_instancia: [0.0,0.0],
+                        id: i,
+                        posicion_final: [0.0,0.0,0.0,0.0],
+                        alternar_color: 0,
+                        es_disparo: 0,
+                    };
+
+                    instancias.push(instancia); 
+                }
+        
         Self {
             context: VulkanoContext::new(VulkanoConfig::default()),
             windows: VulkanoWindows::default(),
@@ -448,6 +467,9 @@ impl App {
             des: 1.0,
             des2: 1.0,
             ultimo_print: Instant::now(),
+            disparo: false,
+            contador_instancias: 0,
+            instancias: instancias,
         }
     }
 }
@@ -501,7 +523,7 @@ impl ApplicationHandler for App {
             let _ = gui.update(&event);
         }
         
-        let mut disparo = false;
+        let delta = self.ultimo_print.elapsed();
         
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
@@ -543,7 +565,7 @@ impl ApplicationHandler for App {
                     }
                     
                     KeyCode::Space =>{
-                        disparo = true;
+                       self.disparo = !self.disparo;
                     }
 
                     _ => {}
@@ -570,73 +592,71 @@ impl ApplicationHandler for App {
                                 ui.label("Color de fondo:");
                                 ui.color_edit_button_rgb(&mut self.color_fondo);
                             });
+                            
+                            ui.add(egui::Label::new(format!("{} ms",delta.as_secs_f64())));
+                            ui.add(egui::Label::new(format!("{}",self.contador_instancias)));
+
                         },
                     );
                 });
 
                 let before_future = renderer.acquire(None, |_| {}).unwrap();
                 let image_view = renderer.swapchain_image_view();
-
-                /*
-                let instancias = vec![
-                    InstanceData {
-                        desplazamiento: self.des,
-                    },
-                    InstanceData {
-                        desplazamiento: self.des2,
-                    },
-                    // Puedes agregar una tercera, cuarta, etc. aquí mismo:
-                    // InstanceData { desplazamiento: 2.5 },
-                ];*/
-
-                let mut instancias = Vec::new();
-
+                
+            
                 for i in 0..=1 {
-                    let instancia = InstanceData {
-                        desplazamiento: (i as f32) * 1.0,
-                        pos_instancia: if i == 0 {
+                    if let Some(instancia) = self.instancias.get_mut(i) {
+                        instancia.desplazamiento = (i as f32) * 1.0;
+                        instancia.pos_instancia = if i == 0 {
                             [self.des2 - 2.0, 0.0]
                         } else {
                             [self.des - 1.0, 0.0]
-                        },
-                        id: i,
-                        posicion_final: (tri_renderer.mvp_
+                        };
+                        
+                        instancia.id = i as i32;
+                        instancia.posicion_final = (tri_renderer.mvp_
                             * Vec4::new(
                                 tri_renderer.vertices_cpu[i as usize].position[0],
                                 tri_renderer.vertices_cpu[i as usize].position[1],
                                 0.0,
                                 1.0,
                             ))
-                        .to_array(),
-                        alternar_color: 0,
-                        es_disparo: 0,
+                        .to_array();
+                        instancia.alternar_color = 0;
+                        instancia.es_disparo = 0;
                     };
 
-                    instancias.push(instancia);
+                    //self.contador_instancias += 1;
                 }
                 
-                if disparo{
-                   let instancia = InstanceData {
-                        desplazamiento: 1.0,
-                        pos_instancia: [0.0,0.0],
-                        id: 2,
-                        posicion_final: (tri_renderer.mvp_
+                if self.disparo {
+                   
+                       let instancia = InstanceData {
+                           desplazamiento: 1.0,
+                           pos_instancia: [-0.25,0.0],
+                           id: 2,
+                           posicion_final: (tri_renderer.mvp_
                             * Vec4::new(
                                 tri_renderer.vertices_cpu[0].position[0],
                                 tri_renderer.vertices_cpu[0].position[1],
                                 0.0,
                                 1.0,
                             ))
-                        .to_array(),
-                        alternar_color: 0,
-                        es_disparo: 1,
-                    };
+                            .to_array(),
+                            alternar_color: 0,
+                            es_disparo: 1,
+                        };
+                        
+                        self.instancias.push(instancia); 
+                        print!("{},",self.instancias.len());
+                        
+                        self.disparo = false;
+                                     self.contador_instancias += 1;
 
-                    instancias.push(instancia); 
                 }
 
-                let instancia1 = &instancias.get(0);
-                let instancia2 = &instancias.get(1);
+                let instancia1 = &self.instancias.get(0);
+                let instancia2 = &self.instancias.get(1);
 
                 let mut vec_posiciones1 = Vec::new();
                 let mut vec_posiciones2 = Vec::new();
@@ -678,15 +698,18 @@ impl ApplicationHandler for App {
                 let pos2 = (vec_posiciones2[0].x, vec_posiciones2[1].x);
 
                 if (pos2.0 <= pos1.0) || (pos2.1 <= pos1.1) {
-                    instancias[0].alternar_color = 1;
+                    self.instancias[0].alternar_color = 1;
                 }
+                
+                
 
-                if self.ultimo_print.elapsed() >= Duration::from_secs(1) {
-                    println!("1 {:?}", vec_posiciones1);
+                if delta >= Duration::from_millis(17) {
+                    //println!("1 {:?}", vec_posiciones1);
 
                     // println!("2 {:?}", vec_posiciones2);
 
                     // Reiniciamos el contador para el siguiente segundo
+                    print!("{},",delta.as_millis());
                     self.ultimo_print = Instant::now();
                 }
 
@@ -700,7 +723,7 @@ impl ApplicationHandler for App {
                         1.0,
                     ],
                     self.rotacion,
-                    &instancias,
+                    &self.instancias,
                 );
                 // PASO B: Dibuja la interfaz de egui encima del triángulo
                 let after_gui = gui.draw_on_image(after_future, image_view);
