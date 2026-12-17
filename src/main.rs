@@ -37,14 +37,18 @@ use winit::window::WindowId;
 use glam::camera::rh::{proj, view};
 use glam::{Mat4, Vec3, Vec4};
 
+pub const INSTANCIAS_MAXIMAS: usize = 100;
+
 // 1. Estructura de los vértices del triángulo
-#[derive(BufferContents, Vertex, Clone)]
+#[derive(BufferContents, Vertex, Clone, Copy)]
 #[repr(C)]
 struct MyVertex {
     #[format(R32G32_SFLOAT)]
     position: [f32; 2],
     #[format(R32G32B32_SFLOAT)]
     color: [f32; 3],
+    #[format(R32G32B32A32_SFLOAT)]
+    pub posicion_final: [f32; 4],
 }
 
 #[derive(BufferContents, Vertex, Clone, Copy)]
@@ -56,84 +60,28 @@ pub struct InstanceData {
     pub pos_instancia: [f32; 2],
     #[format(R32_SINT)]
     pub id: i32,
-    #[format(R32G32B32A32_SFLOAT)]
-    pub posicion_final: [f32; 4],
+
     #[format(R32_UINT)]
     alternar_color: u32,
     #[format(R32_UINT)]
     es_disparo: u32,
+	
 }
 
 // 2. Shaders GLSL compilados automáticamente a SPIR-V
 mod vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        src: r"
-            #version 450
-            layout(location = 0) in vec2 position;
-            layout(location = 1) in vec3 color;
-            layout(location = 2) in float desplazamiento; // <-- Viene de tu vector de instancias
-            layout(location = 3) in vec2 pos_instancia;
-            layout(location = 4) in int id;
-            layout(location = 5) in vec4 posicion_final;
-            layout(location = 6) in uint alternar_color;
-            layout(location = 7) in uint es_disparo;
-
-
-            layout(location = 0) out vec3 v_color;
-
-            // Recibe el ángulo desde Rust (egui)
-            layout(push_constant) uniform PushConstants {
-                mat4 mvp;
-                float angle;
-            } pc;
-
-            void main() {
-
-                float s = sin(pc.angle);
-                float c = cos(pc.angle);
-                mat2 rot = mat2(c, -s, s, c);
-                
-                    vec2 pos = position;
-
-                    pos.x = pos.x + desplazamiento + pos_instancia.x;
-
-                if(es_disparo == 0 ){ 
-
-                   gl_Position = pc.mvp * vec4( pos * rot, 0.0, 1.0);
-                }else{ 
-                mat4 escala = mat4(
-    vec4(0.1, 0.0, 0.0, 0.0), // Columna 0
-    vec4(0.0, 0.1, 0.0, 0.0), // Columna 1
-    vec4(0.0, 0.0, 0.1, 0.0), // Columna 2
-    vec4(0.0, 0.0, 0.0, 1.0)  // Columna 3 (ej. traslación en X=5, Y=3)
-); 
-                        gl_Position = pc.mvp * escala * vec4(pos,0.0,1.0);
-                }
-
-
-
-                if ( alternar_color == 1 ){
-                     v_color = vec3(0.0);
-                } else v_color = color;
-
-            }
-        ",
+     ty: "vertex",
+     path: "shaders/vertex.vert",
+	 
     }
 }
 
 mod fs {
     vulkano_shaders::shader! {
         ty: "fragment",
-        src: r"
-            #version 450
-            layout(location = 0) in vec3 v_color;
-            layout(location = 0) out vec4 f_color;
-
-            void main() {
-                f_color = vec4(v_color, 1.0);
-            }
-        ",
+        path: "shaders/fragment.frag",
+		
     }
 }
 
@@ -150,6 +98,7 @@ struct TriangleRenderer {
     pub mover_izquierda: bool,
     pub mvp_: Mat4,
     pub vertices_cpu: [MyVertex; 6],
+    pub vertices_activos: u32,
 }
 
 impl TriangleRenderer {
@@ -167,26 +116,32 @@ impl TriangleRenderer {
             MyVertex {
                 position: [-0.5, -0.5],
                 color: [0.0, 1.0, 0.0],
+                posicion_final: [0.0, 0.0, 0.0, 0.0],
             },
             MyVertex {
                 position: [-0.5, 0.5],
                 color: [1.0, 0.0, 0.0],
+                posicion_final: [0.0, 0.0, 0.0, 0.0],
             },
             MyVertex {
                 position: [0.5, 0.5],
                 color: [0.0, 0.0, 1.0],
+                posicion_final: [0.0, 0.0, 0.0, 0.0],
             },
             MyVertex {
                 position: [-0.5, -0.5],
                 color: [0.0, 0.0, 1.0],
+                posicion_final: [0.0, 0.0, 0.0, 0.0],
             },
             MyVertex {
                 position: [0.5, 0.5],
                 color: [0.0, 0.0, 1.0],
+                posicion_final: [0.0, 0.0, 0.0, 0.0],
             },
             MyVertex {
                 position: [0.5, -0.5],
                 color: [0.0, 0.0, 1.0],
+                posicion_final: [0.0, 0.0, 0.0, 0.0],
             },
         ];
 
@@ -203,7 +158,7 @@ impl TriangleRenderer {
                     | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
                 ..Default::default()
             },
-            vertices,
+            vertices.repeat(INSTANCIAS_MAXIMAS),
         )
         .unwrap();
 
@@ -298,6 +253,7 @@ impl TriangleRenderer {
             mover_izquierda: false,
             mvp_: Mat4::IDENTITY,
             vertices_cpu: vertices_cpu,
+            vertices_activos: 0,
         }
     }
 
@@ -369,7 +325,7 @@ impl TriangleRenderer {
         self.mvp_ = mvp;
 
         let push_constants = vs::PushConstants {
-            mvp: mvp.to_cols_array_2d().into(),
+            //mvp: mvp.to_cols_array_2d().into(),
             angle: angle.into(),
         };
 
@@ -401,14 +357,7 @@ impl TriangleRenderer {
             .unwrap();
 
         unsafe {
-            builder
-                .draw(
-                    self.vertex_buffer.len() as u32,
-                    instance_buffer.len() as u32,
-                    0,
-                    0,
-                )
-                .unwrap();
+            builder.draw(self.vertices_activos as u32, 1, 0, 0).unwrap();
         }
 
         builder.end_render_pass(Default::default()).unwrap();
@@ -449,7 +398,6 @@ impl App {
                 desplazamiento: (i as f32) * 1.0,
                 pos_instancia: [0.0, 0.0],
                 id: i,
-                posicion_final: [0.0, 0.0, 0.0, 0.0],
                 alternar_color: 0,
                 es_disparo: 0,
             };
@@ -602,8 +550,14 @@ impl ApplicationHandler for App {
                 let before_future = renderer.acquire(None, |_| {}).unwrap();
                 let image_view = renderer.swapchain_image_view();
 
-                for i in 0..=1 {
-                    if let Some(instancia) = self.instancias.get_mut(i) {
+                if let Ok(mut buffer_content) = tri_renderer.vertex_buffer.write() {
+                    let mut idx = 0;
+                    for (i, instancia) in self
+                        .instancias
+                        .iter_mut()
+                        .take(INSTANCIAS_MAXIMAS)
+                        .enumerate()
+                    {
                         instancia.desplazamiento = (i as f32) * 1.0;
                         instancia.pos_instancia = if i == 0 {
                             [self.des2 - 2.0, 0.0]
@@ -611,20 +565,47 @@ impl ApplicationHandler for App {
                             [self.des - 1.0, 0.0]
                         };
 
-                        instancia.id = i as i32;
-                        instancia.posicion_final = (tri_renderer.mvp_
-                            * Vec4::new(
-                                tri_renderer.vertices_cpu[i as usize].position[0],
-                                tri_renderer.vertices_cpu[i as usize].position[1],
-                                0.0,
-                                1.0,
-                            ))
-                        .to_array();
                         instancia.alternar_color = 0;
-                        instancia.es_disparo = 0;
-                    };
+						if i == 0 || i == 1{
+							
+                           instancia.es_disparo = 0;
+						}
+						
+						let escala = if instancia.es_disparo == 1 {
+						    self.matriz_escala
+						} else {
+						    Mat4::IDENTITY
+						};
 
-                    //self.contador_instancias += 1;
+						// (Opcional) Si quieres que los disparos avancen cada frame:
+						if instancia.es_disparo == 1 {
+						    instancia.pos_instancia[0] += 0.02; // Mueve el disparo hacia arriba
+						}
+
+                        for v in &tri_renderer.vertices_cpu {
+                            if idx < buffer_content.len() {
+                                buffer_content[idx] = *v;
+
+                                buffer_content[idx].posicion_final = (tri_renderer.mvp_ * escala
+                                    * Vec4::new(
+                                        v.position[0]
+                                            + ((i as f32) * 1.0)
+                                            + if i == 0 {
+                                                self.des2 - 2.0
+                                            } else {
+                                                self.des - 1.0
+                                            },
+                                        v.position[1],
+                                        0.0,
+                                        1.0,
+                                    ))
+                                .to_array();
+                                idx += 1;
+                            }
+                        }
+
+                        tri_renderer.vertices_activos = idx as u32;
+                    }
                 }
 
                 if self.disparo {
@@ -632,14 +613,6 @@ impl ApplicationHandler for App {
                         desplazamiento: 1.0,
                         pos_instancia: [-0.25, 0.0],
                         id: 2,
-                        posicion_final: ((tri_renderer.mvp_)
-                            * Vec4::new(
-                                tri_renderer.vertices_cpu[0].position[0],
-                                tri_renderer.vertices_cpu[0].position[1],
-                                0.0,
-                                1.0,
-                            ))
-                        .to_array(),
                         alternar_color: 0,
                         es_disparo: 1,
                     };

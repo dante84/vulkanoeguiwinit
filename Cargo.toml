@@ -17,7 +17,7 @@ winit = "0.30"
 
 [profile.dev]
 opt-level = 0
-debug = false
+debug = true
 incremental = true
 
 [profile.dev.build-override]
