@@ -1,5 +1,13 @@
 [cargo]
 targetDir = true
+extraEnv = { CARGO_BUILD_JOBS = "1" }
 
 [check]
 command = "check"
+extraArgs = ["-j", "1"]
+
+[lru]
+capacity = 32
+
+[files]
+excludeDirs = ["target", ".git", "build"]

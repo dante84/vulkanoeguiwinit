@@ -65,7 +65,6 @@ pub struct InstanceData {
     alternar_color: u32,
     #[format(R32_UINT)]
     es_disparo: u32,
-	
 }
 
 // 2. Shaders GLSL compilados automáticamente a SPIR-V
@@ -73,7 +72,7 @@ mod vs {
     vulkano_shaders::shader! {
      ty: "vertex",
      path: "shaders/vertex.vert",
-	 
+
     }
 }
 
@@ -81,7 +80,7 @@ mod fs {
     vulkano_shaders::shader! {
         ty: "fragment",
         path: "shaders/fragment.frag",
-		
+
     }
 }
 
@@ -566,34 +565,38 @@ impl ApplicationHandler for App {
                         };
 
                         instancia.alternar_color = 0;
-						if i == 0 || i == 1{
-							
-                           instancia.es_disparo = 0;
-						}
-						
-						let escala = if instancia.es_disparo == 1 {
-						    self.matriz_escala
-						} else {
-						    Mat4::IDENTITY
-						};
+                        if i == 0 || i == 1 {
+                            instancia.es_disparo = 0;
+                        }
 
-						// (Opcional) Si quieres que los disparos avancen cada frame:
-						if instancia.es_disparo == 1 {
-						    instancia.pos_instancia[0] += 0.02; // Mueve el disparo hacia arriba
-						}
+                        let escala = if instancia.es_disparo == 1 {
+                            self.matriz_escala
+                        } else {
+                            Mat4::IDENTITY
+                        };
+
+                        // (Opcional) Si quieres que los disparos avancen cada frame:
+                        if instancia.es_disparo == 1 {
+                            instancia.pos_instancia[0] += 0.02; // Mueve el disparo hacia arriba
+                        }
 
                         for v in &tri_renderer.vertices_cpu {
                             if idx < buffer_content.len() {
                                 buffer_content[idx] = *v;
 
-                                buffer_content[idx].posicion_final = (tri_renderer.mvp_ * escala
+                                buffer_content[idx].posicion_final = (tri_renderer.mvp_
+                                    * escala
                                     * Vec4::new(
                                         v.position[0]
                                             + ((i as f32) * 1.0)
-                                            + if i == 0 {
-                                                self.des2 - 2.0
+                                            + if instancia.es_disparo == 0 {
+                                                if i == 0 {
+                                                    self.des2 - 2.0
+                                                } else {
+                                                    self.des - 1.0
+                                                }
                                             } else {
-                                                self.des - 1.0
+                                                0.0
                                             },
                                         v.position[1],
                                         0.0,
