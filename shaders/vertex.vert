@@ -1,9 +1,5 @@
 #version 450
-layout(location = 0) in vec2 position;
 layout(location = 1) in vec3 color;
-layout(location = 2) in float desplazamiento;
-layout(location = 3) in vec2 pos_instancia;
-layout(location = 4) in int id;
 layout(location = 5) in vec4 posicion_final;
 layout(location = 6) in uint alternar_color;
 layout(location = 7) in uint es_disparo;

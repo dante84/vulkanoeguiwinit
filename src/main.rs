@@ -54,17 +54,18 @@ struct MyVertex {
 #[derive(BufferContents, Vertex, Clone, Copy)]
 #[repr(C)]
 pub struct InstanceData {
-    #[format(R32_SFLOAT)]
-    pub desplazamiento: f32,
-    #[format(R32G32_SFLOAT)]
-    pub pos_instancia: [f32; 2],
-    #[format(R32_SINT)]
-    pub id: i32,
-
     #[format(R32_UINT)]
     alternar_color: u32,
     #[format(R32_UINT)]
     es_disparo: u32,
+}
+
+pub struct InstanciaLogica {
+    matriz_escala: Mat4,
+    matriz_rotacion: Mat4,
+    velocidad: f32,
+    pos_instancia: [f32; 2],
+    tiempo: f32,
 }
 
 // 2. Shaders GLSL compilados automáticamente a SPIR-V
@@ -385,21 +386,29 @@ struct App {
     ultimo_print: Instant,
     disparo: bool,
     instancias: Vec<InstanceData>,
-    matriz_escala: Mat4,
+    instancias_logica: Vec<InstanciaLogica>,
 }
 
 impl App {
     fn new() -> Self {
         let mut instancias = Vec::new();
+        let mut instancias_logica = Vec::new();
 
-        for i in 0..=1 {
+        for _i in 0..=1 {
             let instancia = InstanceData {
-                desplazamiento: (i as f32) * 1.0,
-                pos_instancia: [0.0, 0.0],
-                id: i,
                 alternar_color: 0,
                 es_disparo: 0,
             };
+
+            let instancia_logica = InstanciaLogica {
+                matriz_escala: Mat4::IDENTITY,
+                matriz_rotacion: Mat4::IDENTITY,
+                velocidad: 0.0,
+                pos_instancia: [0.0, 0.0],
+                tiempo: 0.0,
+            };
+
+            instancias_logica.push(instancia_logica);
 
             instancias.push(instancia);
         }
@@ -416,7 +425,7 @@ impl App {
             ultimo_print: Instant::now(),
             disparo: false,
             instancias: instancias,
-            matriz_escala: Mat4::from_scale(Vec3::new(0.1, 0.1, 0.1)),
+            instancias_logica: instancias_logica,
         }
     }
 }
@@ -551,33 +560,27 @@ impl ApplicationHandler for App {
 
                 if let Ok(mut buffer_content) = tri_renderer.vertex_buffer.write() {
                     let mut idx = 0;
-                    for (i, instancia) in self
+                    for (i, (instancia, instancia_logica)) in self
                         .instancias
                         .iter_mut()
+                        .zip(self.instancias_logica.iter_mut())
                         .take(INSTANCIAS_MAXIMAS)
                         .enumerate()
                     {
-                        instancia.desplazamiento = (i as f32) * 1.0;
-                        instancia.pos_instancia = if i == 0 {
+                        //instancia_logica.desplazamiento = (i as f32) * 1.0;
+                        instancia_logica.pos_instancia = if i == 0 {
                             [self.des2 - 2.0, 0.0]
                         } else {
                             [self.des - 1.0, 0.0]
                         };
 
                         instancia.alternar_color = 0;
-                        if i == 0 || i == 1 {
-                            instancia.es_disparo = 0;
-                        }
-
-                        let escala = if instancia.es_disparo == 1 {
-                            self.matriz_escala
-                        } else {
-                            Mat4::IDENTITY
-                        };
 
                         // (Opcional) Si quieres que los disparos avancen cada frame:
                         if instancia.es_disparo == 1 {
-                            instancia.pos_instancia[0] += 0.02; // Mueve el disparo hacia arriba
+                            instancia_logica.tiempo += delta.as_secs_f32() * 1000.0;
+                            instancia_logica.pos_instancia[0] =
+                                instancia_logica.velocidad * instancia_logica.tiempo; // Mueve el disparo hacia arriba
                         }
 
                         for v in &tri_renderer.vertices_cpu {
@@ -585,7 +588,7 @@ impl ApplicationHandler for App {
                                 buffer_content[idx] = *v;
 
                                 buffer_content[idx].posicion_final = (tri_renderer.mvp_
-                                    * escala
+                                    * instancia_logica.matriz_escala
                                     * Vec4::new(
                                         v.position[0]
                                             + ((i as f32) * 1.0)
@@ -596,7 +599,7 @@ impl ApplicationHandler for App {
                                                     self.des - 1.0
                                                 }
                                             } else {
-                                                0.0
+                                                instancia_logica.pos_instancia[0]
                                             },
                                         v.position[1],
                                         0.0,
@@ -613,70 +616,90 @@ impl ApplicationHandler for App {
 
                 if self.disparo {
                     let instancia = InstanceData {
-                        desplazamiento: 1.0,
-                        pos_instancia: [-0.25, 0.0],
-                        id: 2,
                         alternar_color: 0,
                         es_disparo: 1,
                     };
 
+                    let instancia_logica = InstanciaLogica {
+                        matriz_escala: Mat4::from_scale(Vec3::new(0.1, 0.1, 0.1)),
+                        matriz_rotacion: Mat4::IDENTITY,
+                        velocidad: 0.01,
+                        pos_instancia: [0.0, 0.0],
+                        tiempo: 0.0,
+                    };
+
                     self.instancias.push(instancia);
-                    print!("{},", self.instancias.len());
+                    self.instancias_logica.push(instancia_logica);
 
                     self.disparo = false;
                 }
 
-                let instancia1 = &self.instancias.get(0);
-                let instancia2 = &self.instancias.get(1);
+                let mut info: Option<(&mut InstanceData, &mut InstanciaLogica)> = None;
+                let mut indices_a_borrar: Vec<usize> = Vec::new(); // 1. Lista temporal para los índices
 
-                let mut vec_posiciones1 = Vec::new();
-                let mut vec_posiciones2 = Vec::new();
+                if let Ok(mut buffer_content) = tri_renderer.vertex_buffer.write() {
+                    let mut idx = 0;
+                    for (i, (instancia, instancia_logica)) in self
+                        .instancias
+                        .iter_mut()
+                        .zip(self.instancias_logica.iter_mut())
+                        .take(INSTANCIAS_MAXIMAS)
+                        .enumerate()
+                    {
+                        if instancia.es_disparo == 1 {
+                            let mut colisiono = false;
+                            for vertice in tri_renderer.vertices_cpu.clone() {
+                                if idx < buffer_content.len() {
+                                    buffer_content[idx] = vertice;
 
-                if let Some(inst1) = instancia1 {
-                    if let Some(inst2) = instancia2 {
-                        for vertice in tri_renderer.vertices_cpu.clone() {
-                            let mut position1 = vertice.position;
-                            position1[0] =
-                                vertice.position[0] + inst1.desplazamiento + inst1.pos_instancia[0];
-                            let gl_position1 =
-                                tri_renderer.mvp_ * Vec4::new(position1[0], position1[1], 0.0, 1.0);
+                                    if let Some((instance_data, instancia_logica)) = &info {
+                                        if buffer_content[idx].posicion_final[2]
+                                            >= (tri_renderer.mvp_
+                                                * instancia_logica.matriz_escala
+                                                * Vec4::new(
+                                                    vertice.position[0]
+                                                        + ((i as f32) * 1.0)
+                                                        + instancia_logica.pos_instancia[0],
+                                                    vertice.position[1],
+                                                    0.0,
+                                                    1.0,
+                                                ))[0]
+                                        {
+                                            colisiono = true;
+                                        }
+                                        // Verificamos si ha pasado 1 segundo sin bloquear el renderizado
+                                        /*
+                                        if gl_position1[0] <= gl_position2[0]
+                                            && gl_position1[1] >= gl_position2[1]
+                                        {
+                                            println!("Chocaron");
+                                            println!("1 {}{}", gl_position1[0], gl_position1[1]);
+                                            println!("2 {}{}", gl_position2[0], gl_position2[1]);
+                                        }*/
+                                    }
 
-                            vec_posiciones1.push(gl_position1);
-
-                            let mut position2 = vertice.position;
-                            position2[0] =
-                                vertice.position[0] + inst2.desplazamiento + inst2.pos_instancia[0];
-                            let gl_position2 =
-                                tri_renderer.mvp_ * Vec4::new(position2[0], position2[1], 0.0, 1.0);
-
-                            vec_posiciones2.push(gl_position2);
-
-                            // Verificamos si ha pasado 1 segundo sin bloquear el renderizado
-                            /*
-                            if gl_position1[0] <= gl_position2[0]
-                                && gl_position1[1] >= gl_position2[1]
-                            {
-                                println!("Chocaron");
-                                println!("1 {}{}", gl_position1[0], gl_position1[1]);
-                                println!("2 {}{}", gl_position2[0], gl_position2[1]);
-                            }*/
+                                    idx += 1;
+                                }
+                            } 
+							if colisiono {
+							    indices_a_borrar.push(i);
+							}
+                        } else {
+                            info = Some((instancia, instancia_logica));
                         }
                     }
                 }
 
-                let pos1 = (vec_posiciones1[2].x, vec_posiciones1[5].x);
-
-                let pos2 = (vec_posiciones2[0].x, vec_posiciones2[1].x);
-
-                if (pos2.0 <= pos1.0) || (pos2.1 <= pos1.1) {
-                    self.instancias[0].alternar_color = 1;
+                for i in indices_a_borrar.into_iter().rev() {
+                    self.instancias_logica.remove(i);
+                    self.instancias.remove(i);
                 }
 
                 if delta >= Duration::from_millis(17) {
                     //println!("1 {:?}", vec_posiciones1);
 
                     // println!("2 {:?}", vec_posiciones2);
-
+ 
                     // Reiniciamos el contador para el siguiente segundo
                     //print!("{},", delta.as_millis());
                     self.ultimo_print = Instant::now();
