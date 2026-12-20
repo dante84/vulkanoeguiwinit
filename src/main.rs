@@ -39,6 +39,13 @@ use glam::{Mat4, Vec3, Vec4};
 
 pub const INSTANCIAS_MAXIMAS: usize = 100;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TipoInstancia {
+    Jugador,
+    Enemigo,
+    Disparo,
+}
+
 // 1. Estructura de los vértices del triángulo
 #[derive(BufferContents, Vertex, Clone, Copy)]
 #[repr(C)]
@@ -61,12 +68,14 @@ pub struct InstanceData {
 }
 
 pub struct InstanciaLogica {
+    tipo_instancia: TipoInstancia,
     matriz_escala: Mat4,
     matriz_rotacion: Mat4,
     velocidad: f32,
     pos_instancia: [f32; 2],
     tiempo: f32,
-	id: i8,
+    id: i8,
+    posicion_final: [f32; 12],
 }
 
 // 2. Shaders GLSL compilados automáticamente a SPIR-V
@@ -407,7 +416,13 @@ impl App {
                 velocidad: 0.0,
                 pos_instancia: [0.0, 0.0],
                 tiempo: 0.0,
-				id: i,
+                id: i,
+                tipo_instancia: if i == 0 {
+                    TipoInstancia::Jugador
+                } else {
+                    TipoInstancia::Enemigo
+                },
+                posicion_final: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             };
 
             instancias_logica.push(instancia_logica);
@@ -431,6 +446,12 @@ impl App {
         }
     }
 }
+
+type Type = Vec<(usize, [f32; 2])>;
+
+type Type1 = Vec<(usize, [f32; 2])>;
+
+type Type2 = Vec<(usize, [f32; 2])>;
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -494,7 +515,7 @@ impl ApplicationHandler for App {
                     KeyEvent {
                         physical_key: PhysicalKey::Code(key_code),
                         state: ElementState::Pressed,
-						repeat: false,
+                        repeat: false,
                         ..
                     },
                 ..
@@ -553,7 +574,10 @@ impl ApplicationHandler for App {
                             });
 
                             ui.add(egui::Label::new(format!("{} ms", delta.as_secs_f64())));
-                            ui.add(egui::Label::new(format!("{}", self.instancias_logica.len())));
+                            ui.add(egui::Label::new(format!(
+                                "{}",
+                                self.instancias_logica.len()
+                            )));
                         },
                     );
                 });
@@ -585,12 +609,11 @@ impl ApplicationHandler for App {
                             instancia_logica.pos_instancia[0] =
                                 instancia_logica.velocidad * instancia_logica.tiempo; // Mueve el disparo hacia arriba
                         }
-
-                        for v in &tri_renderer.vertices_cpu {
+                        for (contador, v) in tri_renderer.vertices_cpu.iter().enumerate() {
                             if idx < buffer_content.len() {
                                 buffer_content[idx] = *v;
 
-                                buffer_content[idx].posicion_final = (tri_renderer.mvp_
+                                let posicion_final_temp = (tri_renderer.mvp_
                                     * instancia_logica.matriz_escala
                                     * Vec4::new(
                                         v.position[0]
@@ -609,6 +632,14 @@ impl ApplicationHandler for App {
                                         1.0,
                                     ))
                                 .to_array();
+
+                                buffer_content[idx].posicion_final = posicion_final_temp;
+
+                                instancia_logica.posicion_final[contador] = posicion_final_temp[0];
+
+                                instancia_logica.posicion_final[contador + 1] =
+                                    posicion_final_temp[1];
+
                                 idx += 1;
                             }
                         }
@@ -629,7 +660,11 @@ impl ApplicationHandler for App {
                         velocidad: 0.01,
                         pos_instancia: [0.0, 0.0],
                         tiempo: 0.0,
-						id: 6, 
+                        id: 6,
+                        tipo_instancia: TipoInstancia::Disparo,
+                        posicion_final: [
+                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                        ],
                     };
 
                     self.instancias.push(instancia);
@@ -637,61 +672,69 @@ impl ApplicationHandler for App {
 
                     self.disparo = false;
                 }
-				let mut indices_a_borrar: Vec<usize> = Vec::new();
+                let mut indices_a_borrar: Vec<usize> = Vec::new();
 
-				// 1. Guarda primero los datos de los objetivos (instancias que NO son disparos)
-				let objetivos: Vec<(usize, [f32; 2])> = self
-				    .instancias
-				    .iter()
-				    .zip(self.instancias_logica.iter())
-				    .enumerate()
-				    .filter(|(_, (inst, _))| inst.es_disparo == 0)
-				    .map(|(i, (_, log))| (i, log.pos_instancia))
-				    .collect();
+                // 1. Guarda primero los datos de los objetivos (instancias que NO son disparos)
+                let objetivos: Vec<(usize, [f32; 12])> = self
+                    .instancias
+                    .iter()
+                    .zip(self.instancias_logica.iter())
+                    .enumerate()
+                    .filter(|(_, (inst, log))| inst.es_disparo == 0 && log.id != 0)
+                    .map(|(i, (_, log))| (i, log.posicion_final))
+                    .collect();
 
-				// 2. Comprueba cada disparo contra los objetivos
-				for (i, (instancia, disparo_logica)) in self
-				    .instancias
-				    .iter()
-				    .zip(self.instancias_logica.iter())
-				    .enumerate()
-				{
-				    if instancia.es_disparo == 1 {
-				        let mut colisiono = false;
+                // 2. Comprueba cada disparo contra los objetivos
 
-				        for (_idx_obj, pos_obj) in &objetivos {
-				            // Distancia simple (AABB / radio) entre el disparo y el objetivo en X e Y
-				            let dx = (disparo_logica.pos_instancia[0] - pos_obj[0]).abs();
-				            let dy = (disparo_logica.pos_instancia[1] - pos_obj[1]).abs();
+                for (i, (instancia, disparo_logica)) in self
+                    .instancias
+                    .iter()
+                    .zip(self.instancias_logica.iter())
+                    .enumerate()
+                {
+                    if instancia.es_disparo == 1 {
+                        let mut colisiono = false;
 
-				            if dx < 0.2 && dy < 0.2 {
-								eprintln!("Colisiono");
-				                colisiono = true;
-				                break;
-				            }
-				        }
+                        for (idx_obj, pos_objetivo) in &objetivos {
+                            // Distancia simple (AABB / radio) entre el disparo y el objetivo en X e Y
+                            //let dy = (disparo_logica.posicion_final[1] - pos_objetivo[1]).abs();
 
-				        if colisiono {
-							indices_a_borrar.push(1);
-				            indices_a_borrar.push(i);
+                            //&& dy < 0.2
+                            //let dx = disparo_logica.posicion_final[0] pos_objetivo[0];
+
+                            println!("{:?},{:?}",
+                                disparo_logica.posicion_final[0],
+                                //disparo_logica.posicion_final[1],
+                                pos_objetivo[0],
+                                //pos_objetivo[1]
+                            );
 							
-				        }
-				    }
-				}
+                            if disparo_logica.posicion_final[0] >= pos_objetivo[0] {
+                                eprintln!("Colisiono");
+                                colisiono = true;
+                                break;
+                            }
+                        }
 
-				// 3. Ahora sí entrará aquí e imprimirá en consola
-				for i in indices_a_borrar.into_iter().rev() {
-				    eprintln!("ID borrado: {}", self.instancias_logica[i].id);
-				    self.instancias_logica.remove(i);
-				    self.instancias.remove(i);
-				}
+                        if colisiono {
+                            indices_a_borrar.push(1);
+                            indices_a_borrar.push(i);
+                        }
+                    }
+                }
 
+                // 3. Ahora sí entrará aquí e imprimirá en consola
+                for i in indices_a_borrar.into_iter().rev() {
+                    eprintln!("ID borrado: {}", self.instancias_logica[i].id);
+                    self.instancias_logica.remove(i);
+                    self.instancias.remove(i);
+                }
 
                 if delta >= Duration::from_millis(17) {
                     //println!("1 {:?}", vec_posiciones1);
 
                     // println!("2 {:?}", vec_posiciones2);
- 
+
                     // Reiniciamos el contador para el siguiente segundo
                     //println!("{},", delta.as_millis());
                     self.ultimo_print = Instant::now();
@@ -729,7 +772,6 @@ impl ApplicationHandler for App {
     }
 }
 fn main() {
-    eprintln!("INICIO DEL PROGRAMA");
     let event_loop = EventLoop::new().unwrap();
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::new();
