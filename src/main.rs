@@ -411,7 +411,7 @@ impl App {
             };
 
             let instancia_logica = InstanciaLogica {
-                matriz_escala: Mat4::IDENTITY,
+                matriz_escala: Mat4::from_scale(Vec3::new(0.5, 0.25, 0.5)),
                 matriz_rotacion: Mat4::IDENTITY,
                 velocidad: 0.0,
                 pos_instancia: [0.0, 0.0],
@@ -446,12 +446,6 @@ impl App {
         }
     }
 }
-
-type Type = Vec<(usize, [f32; 2])>;
-
-type Type1 = Vec<(usize, [f32; 2])>;
-
-type Type2 = Vec<(usize, [f32; 2])>;
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -595,18 +589,15 @@ impl ApplicationHandler for App {
                         .enumerate()
                     {
                         //instancia_logica.desplazamiento = (i as f32) * 1.0;
-                        instancia_logica.pos_instancia = if i == 0 {
-                            [self.des2 - 2.0, 0.0]
-                        } else {
-                            [self.des + 1.0, 0.0]
-                        };
+                        instancia_logica.pos_instancia =
+                            if i == 0 { [-5.0, 0.0] } else { [3.0, 0.0] };
 
                         instancia.alternar_color = 0;
 
                         // (Opcional) Si quieres que los disparos avancen cada frame:
                         if instancia.es_disparo == 1 {
                             instancia_logica.tiempo += delta.as_secs_f32() * 1000.0;
-                            instancia_logica.pos_instancia[0] =
+                            instancia_logica.pos_instancia[0] +=
                                 instancia_logica.velocidad * instancia_logica.tiempo; // Mueve el disparo hacia arriba
                         }
                         for (contador, v) in tri_renderer.vertices_cpu.iter().enumerate() {
@@ -620,12 +611,12 @@ impl ApplicationHandler for App {
                                             + ((i as f32) * 1.0)
                                             + if instancia.es_disparo == 0 {
                                                 if i == 0 {
-                                                    self.des2 - 2.0
+                                                    self.des2 - 5.0
                                                 } else {
-                                                    self.des - 1.0
+                                                    self.des + 2.5
                                                 }
                                             } else {
-                                                instancia_logica.pos_instancia[0]
+                                                    instancia_logica.pos_instancia[0]
                                             },
                                         v.position[1],
                                         0.0,
@@ -654,17 +645,28 @@ impl ApplicationHandler for App {
                         es_disparo: 1,
                     };
 
+                    let mut jugador = None;
+                    for instancia_logica in &self.instancias_logica {
+                        if instancia_logica.tipo_instancia == TipoInstancia::Jugador {
+                            jugador = Some(instancia_logica);
+                        }
+                    }
+
                     let instancia_logica = InstanciaLogica {
-                        matriz_escala: Mat4::from_scale(Vec3::new(0.05, 0.05, 0.05)),
+                        matriz_escala: Mat4::from_scale(Vec3::new(0.075, 0.075, 0.075)),
                         matriz_rotacion: Mat4::IDENTITY,
                         velocidad: 0.01,
                         pos_instancia: [0.0, 0.0],
                         tiempo: 0.0,
                         id: 6,
                         tipo_instancia: TipoInstancia::Disparo,
-                        posicion_final: [
-                            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                        ],
+                        posicion_final: 
+                        /*if let Some(player) = &jugador {
+                            println!("{:?}", player.posicion_final);
+                            player.posicion_final
+                        } else {*/
+                            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+                        ,
                     };
 
                     self.instancias.push(instancia);
@@ -695,21 +697,23 @@ impl ApplicationHandler for App {
                     if instancia.es_disparo == 1 {
                         let mut colisiono = false;
 
-                        for (idx_obj, pos_objetivo) in &objetivos {
+                        for pos_objetivo in &objetivos {
                             // Distancia simple (AABB / radio) entre el disparo y el objetivo en X e Y
                             //let dy = (disparo_logica.posicion_final[1] - pos_objetivo[1]).abs();
 
                             //&& dy < 0.2
-                            //let dx = disparo_logica.posicion_final[0] pos_objetivo[0];
-
-                            println!("{:?},{:?}",
-                                disparo_logica.posicion_final[0],
-                                //disparo_logica.posicion_final[1],
-                                pos_objetivo[0],
-                                //pos_objetivo[1]
-                            );
-							
-                            if disparo_logica.posicion_final[0] >= pos_objetivo[0] {
+                            let dx = pos_objetivo.1[0] - disparo_logica.posicion_final[0];
+                            /*
+                                                        println!(
+                                                            "{:?},{:?}",
+                                                            disparo_logica.posicion_final[0],
+                                                            //disparo_logica.posicion_final[1],
+                                                            pos_objetivo.1[0],
+                                                            //pos_objetivo[1]
+                                                        );
+                            */
+                            //if disparo_logica.posicion_final[0] >= pos_objetivo[0] {
+                            if dx < 0.1 {
                                 eprintln!("Colisiono");
                                 colisiono = true;
                                 break;
