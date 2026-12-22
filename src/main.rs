@@ -397,6 +397,7 @@ struct App {
     disparo: bool,
     instancias: Vec<InstanceData>,
     instancias_logica: Vec<InstanciaLogica>,
+    arriba_abajo: f32,
 }
 
 impl App {
@@ -443,6 +444,8 @@ impl App {
             disparo: false,
             instancias: instancias,
             instancias_logica: instancias_logica,
+            arriba_abajo: 0.0,
+            teclas_presionadas: HashSet<KeyCode>,
         }
     }
 }
@@ -538,9 +541,18 @@ impl ApplicationHandler for App {
                         self.des2 -= 0.1;
                     }
 
+                    KeyCode::KeyS => {
+                        self.arriba_abajo -= 0.1;
+                    }
+
+                    KeyCode::KeyW => {
+                        self.arriba_abajo += 0.1;
+                    }
+
                     KeyCode::Space => {
                         self.disparo = !self.disparo;
                     }
+
 
                     _ => {}
                 }
@@ -604,7 +616,7 @@ impl ApplicationHandler for App {
                             if idx < buffer_content.len() {
                                 buffer_content[idx] = *v;
 
-                                let posicion_final_temp = (tri_renderer.mvp_
+                                let mut posicion_final_temp = (tri_renderer.mvp_
                                     * instancia_logica.matriz_escala
                                     * Vec4::new(
                                         v.position[0]
@@ -616,13 +628,18 @@ impl ApplicationHandler for App {
                                                     self.des + 2.5
                                                 }
                                             } else {
-                                                    instancia_logica.pos_instancia[0]
+                                                    instancia_logica.pos_instancia[0] - 30.0 
                                             },
                                         v.position[1],
                                         0.0,
                                         1.0,
                                     ))
                                 .to_array();
+
+                                if instancia_logica.tipo_instancia == TipoInstancia::Jugador{
+                                   posicion_final_temp[1] += self.arriba_abajo;
+                                    
+                                }
 
                                 buffer_content[idx].posicion_final = posicion_final_temp;
 
@@ -653,9 +670,9 @@ impl ApplicationHandler for App {
                     }
 
                     let instancia_logica = InstanciaLogica {
-                        matriz_escala: Mat4::from_scale(Vec3::new(0.075, 0.075, 0.075)),
+                        matriz_escala: Mat4::from_scale(Vec3::new(0.075, 0.0225, 0.075)),
                         matriz_rotacion: Mat4::IDENTITY,
-                        velocidad: 0.01,
+                        velocidad: 0.025,
                         pos_instancia: [0.0, 0.0],
                         tiempo: 0.0,
                         id: 6,
@@ -702,7 +719,7 @@ impl ApplicationHandler for App {
                             //let dy = (disparo_logica.posicion_final[1] - pos_objetivo[1]).abs();
 
                             //&& dy < 0.2
-                            let dx = pos_objetivo.1[0] - disparo_logica.posicion_final[0];
+                            let dx = pos_objetivo.1[0] - disparo_logica.posicion_final[2];
                             /*
                                                         println!(
                                                             "{:?},{:?}",
@@ -713,7 +730,7 @@ impl ApplicationHandler for App {
                                                         );
                             */
                             //if disparo_logica.posicion_final[0] >= pos_objetivo[0] {
-                            if dx < 0.1 {
+                            if dx < 0.025 {
                                 eprintln!("Colisiono");
                                 colisiono = true;
                                 break;
